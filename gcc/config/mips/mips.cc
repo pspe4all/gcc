@@ -1220,6 +1220,7 @@ static const struct mips_rtx_cost_data
 };
 
 static rtx mips_find_pic_call_symbol (rtx_insn *, rtx, bool);
+static bool mips_ior_is_ins_p (rtx);
 static int mips_register_move_cost (machine_mode, reg_class_t,
 				    reg_class_t);
 static unsigned int mips_function_arg_boundary (machine_mode, const_tree);
@@ -4537,6 +4538,13 @@ mips_rtx_costs (rtx x, machine_mode mode, int outer_code,
       /* Fall through.  */
 
     case IOR:
+      if (GET_CODE (x) == IOR && mips_ior_is_ins_p (x))
+	{
+	  *total = COSTS_N_INSNS (1);
+	  return true;
+	}
+      /* Fall through.  */
+
     case XOR:
       /* Double-word operations use two single-word operations.  */
       *total = mips_binary_cost (x, COSTS_N_INSNS (1), COSTS_N_INSNS (2),
@@ -9120,6 +9128,69 @@ mips_use_ins_ext_p (rtx op, HOST_WIDE_INT width, HOST_WIDE_INT bitpos)
     return false;
 
   return true;
+}
+
+/* Return true if an "ins" at bit POS can write the bits of FIELD and keep
+   those of KEEP, both being masks of 32 bits.  */
+
+bool
+mips_ins_masks_p (HOST_WIDE_INT keep, HOST_WIDE_INT field, HOST_WIDE_INT pos)
+{
+  unsigned HOST_WIDE_INT mask = field & HOST_WIDE_INT_UC (0xffffffff);
+
+  return (((keep ^ field) & HOST_WIDE_INT_UC (0xffffffff))
+	  == HOST_WIDE_INT_UC (0xffffffff)
+	  && mask != HOST_WIDE_INT_UC (0xffffffff)
+	  && IN_RANGE (pos, 0, 31)
+	  && (mask >> pos) << pos == mask
+	  && exact_log2 ((mask >> pos) + 1) > 0);
+}
+
+/* Subroutine of mips_rtx_costs.  X is one side of an IOR: set *REG to the
+   register that it takes its bits from, *MASK to the bits that it can set and
+   *SHIFT to the number of bits by which the register is shifted left.  */
+
+static bool
+mips_ior_field (rtx x, rtx *reg, HOST_WIDE_INT *mask, HOST_WIDE_INT *shift)
+{
+  *mask = HOST_WIDE_INT_UC (0xffffffff);
+  *shift = 0;
+  if (GET_CODE (x) == AND && CONST_INT_P (XEXP (x, 1)))
+    {
+      *mask = INTVAL (XEXP (x, 1)) & HOST_WIDE_INT_UC (0xffffffff);
+      x = XEXP (x, 0);
+    }
+  else if (GET_CODE (x) == ZERO_EXTEND)
+    {
+      x = XEXP (x, 0);
+      *mask = GET_MODE_MASK (GET_MODE (x));
+    }
+  if (GET_CODE (x) == ASHIFT
+      && CONST_INT_P (XEXP (x, 1))
+      && IN_RANGE (INTVAL (XEXP (x, 1)), 0, 31))
+    {
+      *shift = INTVAL (XEXP (x, 1));
+      *mask &= (HOST_WIDE_INT_UC (0xffffffff) << *shift);
+      x = XEXP (x, 0);
+    }
+  *reg = x;
+  return REG_P (x) || SUBREG_P (x);
+}
+
+/* Return true if X, an IOR, is one of the *ins_* patterns.  */
+
+static bool
+mips_ior_is_ins_p (rtx x)
+{
+  rtx reg0, reg1;
+  HOST_WIDE_INT mask0, mask1, shift0, shift1;
+
+  return (TARGET_ALLEGREX
+	  && GET_MODE (x) == SImode
+	  && mips_ior_field (XEXP (x, 0), &reg0, &mask0, &shift0)
+	  && mips_ior_field (XEXP (x, 1), &reg1, &mask1, &shift1)
+	  && ((shift0 == 0 && mips_ins_masks_p (mask0, mask1, shift1))
+	      || (shift1 == 0 && mips_ins_masks_p (mask1, mask0, shift0))));
 }
 
 /* Check if MASK and SHIFT are valid in mask-low-and-shift-left

@@ -369,6 +369,7 @@ extern rtx mips_loongson_ext2_prefetch_cookie (rtx, rtx);
 extern const char *current_section_name (void);
 extern unsigned int current_section_flags (void);
 extern bool mips_use_ins_ext_p (rtx, HOST_WIDE_INT, HOST_WIDE_INT);
+extern bool mips_ins_masks_p (HOST_WIDE_INT, HOST_WIDE_INT, HOST_WIDE_INT);
 
 extern const char *mips16e_output_save_restore (rtx, HOST_WIDE_INT);
 extern bool mips16e_save_restore_pattern_p (rtx, HOST_WIDE_INT,

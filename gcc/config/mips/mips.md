@@ -4498,6 +4498,152 @@
    (set_attr "extended_mips16"  "yes")
    (set_attr "mode"	"<MODE>")])
 
+;; Combiner patterns for the insertion of a field written with masks, such as
+;; (a & ~0xff0) | ((b & 0xff) << 4).
+
+(define_insn "*ins_shift_mask"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))
+	 (and:SI (ashift:SI (match_operand:SI 3 "register_operand" "d")
+			    (match_operand:SI 4 "const_int_operand"))
+		 (match_operand:SI 5 "const_int_operand"))))]
+  "TARGET_ALLEGREX
+   && mips_ins_masks_p (INTVAL (operands[2]), INTVAL (operands[5]),
+			INTVAL (operands[4]))"
+{
+  operands[5] = GEN_INT (popcount_hwi (UINTVAL (operands[5]) & 0xffffffff));
+  return "ins\t%0,%3,%4,%5";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+(define_insn "*ins_shift_mask_swapped"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (ashift:SI (match_operand:SI 3 "register_operand" "d")
+			    (match_operand:SI 4 "const_int_operand"))
+		 (match_operand:SI 5 "const_int_operand"))
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))))]
+  "TARGET_ALLEGREX
+   && mips_ins_masks_p (INTVAL (operands[2]), INTVAL (operands[5]),
+			INTVAL (operands[4]))"
+{
+  operands[5] = GEN_INT (popcount_hwi (UINTVAL (operands[5]) & 0xffffffff));
+  return "ins\t%0,%3,%4,%5";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+;; The field is the low part of a register: either operand can be the field.
+(define_insn "*ins_low_mask"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))
+	 (and:SI (match_operand:SI 3 "register_operand" "d")
+		 (match_operand:SI 4 "const_int_operand"))))]
+  "TARGET_ALLEGREX
+   && mips_ins_masks_p (INTVAL (operands[2]), INTVAL (operands[4]), 0)"
+{
+  operands[4] = GEN_INT (popcount_hwi (UINTVAL (operands[4]) & 0xffffffff));
+  return "ins\t%0,%3,0,%4";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+(define_insn "*ins_low_mask_swapped"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (match_operand:SI 3 "register_operand" "d")
+		 (match_operand:SI 4 "const_int_operand"))
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))))]
+  "TARGET_ALLEGREX
+   && mips_ins_masks_p (INTVAL (operands[2]), INTVAL (operands[4]), 0)"
+{
+  operands[4] = GEN_INT (popcount_hwi (UINTVAL (operands[4]) & 0xffffffff));
+  return "ins\t%0,%3,0,%4";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+(define_insn "*ins_low_<mode>"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))
+	 (zero_extend:SI (match_operand:SHORT 3 "register_operand" "d"))))]
+  "TARGET_ALLEGREX
+   && mips_ins_masks_p (INTVAL (operands[2]), GET_MODE_MASK (<MODE>mode), 0)"
+{
+  operands[4] = GEN_INT (GET_MODE_BITSIZE (<MODE>mode));
+  return "ins\t%0,%3,0,%4";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+;; The field goes up to the last bit.
+(define_insn "*ins_high_mask"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (and:SI (match_operand:SI 1 "register_operand" "0")
+		 (match_operand:SI 2 "const_int_operand"))
+	 (ashift:SI (match_operand:SI 3 "register_operand" "d")
+		    (match_operand:SI 4 "const_int_operand"))))]
+  "TARGET_ALLEGREX
+   && IN_RANGE (INTVAL (operands[4]), 1, 31)
+   && UINTVAL (operands[2]) == (HOST_WIDE_INT_1U << INTVAL (operands[4])) - 1"
+{
+  operands[5] = GEN_INT (32 - INTVAL (operands[4]));
+  return "ins\t%0,%3,%4,%5";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+(define_insn "*ins_high_<mode>"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(ior:SI
+	 (ashift:SI (match_operand:SI 3 "register_operand" "d")
+		    (match_operand:SI 2 "const_int_operand"))
+	 (zero_extend:SI (match_operand:SHORT 1 "register_operand" "0"))))]
+  "TARGET_ALLEGREX
+   && INTVAL (operands[2]) == GET_MODE_BITSIZE (<MODE>mode)"
+{
+  operands[4] = GEN_INT (32 - INTVAL (operands[2]));
+  return "ins\t%0,%3,%2,%4";
+}
+  [(set_attr "type" "arith")
+   (set_attr "mode" "SI")])
+
+;; A shifted field whose mask does not fit "andi": extract, then shift.  It is
+;; also the step that the combiner needs to reach *ins_shift_mask.
+(define_insn_and_split "*shift_field"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(and:SI (ashift:SI (match_operand:SI 1 "register_operand" "d")
+			   (match_operand:SI 2 "const_int_operand"))
+		(match_operand:SI 3 "const_int_operand")))]
+  "TARGET_ALLEGREX
+   && !SMALL_OPERAND_UNSIGNED (INTVAL (operands[3]))
+   && INTVAL (operands[2]) > 0
+   && mips_ins_masks_p (~INTVAL (operands[3]), INTVAL (operands[3]),
+			INTVAL (operands[2]))
+   && (INTVAL (operands[3]) & HOST_WIDE_INT_C (0x80000000)) == 0"
+  "#"
+  "&& 1"
+  [(set (match_dup 0)
+	(zero_extract:SI (match_dup 1) (match_dup 4) (const_int 0)))
+   (set (match_dup 0)
+	(ashift:SI (match_dup 0) (match_dup 2)))]
+{
+  operands[4] = GEN_INT (popcount_hwi (UINTVAL (operands[3]) & 0xffffffff));
+}
+  [(set_attr "type" "multi")
+   (set_attr "insn_count" "2")
+   (set_attr "mode" "SI")])
+
 ;; Combiner pattern for cins (clear and insert bit field).  We can
 ;; implement mask-and-shift-left operation with this.  Note that if
 ;; the upper bit of the mask is set in an SImode operation, the mask
