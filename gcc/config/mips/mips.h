@@ -292,6 +292,12 @@ struct mips_cpu_info {
 
 /* Architecture target defines.  */
 #define TARGET_ALLEGREX             (mips_arch == PROCESSOR_ALLEGREX)
+
+/* True if the stack pointer is always 16-byte aligned.  The PSP's ABI is
+   the 32-bit EABI with such a stack: the VFPU's quadword loads and stores
+   need it.  */
+#define TARGET_STACK_ALIGN_16 \
+  (TARGET_NEWABI || (TARGET_ALLEGREX && mips_abi == ABI_EABI))
 #define TARGET_LOONGSON_2E          (mips_arch == PROCESSOR_LOONGSON_2E)
 #define TARGET_LOONGSON_2F          (mips_arch == PROCESSOR_LOONGSON_2F)
 #define TARGET_LOONGSON_2EF         (TARGET_LOONGSON_2E || TARGET_LOONGSON_2F)
@@ -2463,7 +2469,7 @@ enum reg_class
    `crtl->outgoing_args_size'.  */
 #define OUTGOING_REG_PARM_STACK_SPACE(FNTYPE) 1
 
-#define STACK_BOUNDARY (TARGET_NEWABI ? 128 : 64)
+#define STACK_BOUNDARY (TARGET_STACK_ALIGN_16 ? 128 : 64)
 
 /* Symbolic macros for the registers used to return integer and floating
    point values.  */
@@ -2590,7 +2596,7 @@ typedef struct mips_args {
 /* Treat LOC as a byte offset from the stack pointer and round it up
    to the next fully-aligned offset.  */
 #define MIPS_STACK_ALIGN(LOC) \
-  (TARGET_NEWABI ? ROUND_UP ((LOC), 16) : ROUND_UP ((LOC), 8))
+  (TARGET_STACK_ALIGN_16 ? ROUND_UP ((LOC), 16) : ROUND_UP ((LOC), 8))
 
 
 /* Output assembler code to FILE to increment profiler label # LABELNO
