@@ -240,16 +240,6 @@
   DONE;
 })
 
-; vec_init
-(define_expand "vec_initv2sfsf"
-  [(match_operand:V2SF 0 "register_operand")
-   (match_operand:V2SF 1 "")]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
-{
-  mips_expand_vector_init (operands[0], operands[1]);
-  DONE;
-})
-
 (define_insn "vec_concatv2sf"
   [(set (match_operand:V2SF 0 "register_operand" "=f")
 	(vec_concat:V2SF
@@ -269,7 +259,7 @@
 ;; emulated.  There is no other way to get a vector mode bitfield extract
 ;; currently.
 
-(define_insn "vec_extractv2sfsf"
+(define_insn "*vec_extractv2sfsf"
   [(set (match_operand:SF 0 "register_operand" "=f")
 	(vec_select:SF (match_operand:V2SF 1 "register_operand" "f")
 		       (parallel
@@ -287,6 +277,20 @@
 ;; ??? This is only generated if we disable the vec_init pattern.  There is
 ;; no other way to get a vector mode bitfield store currently.
 
+(define_expand "vec_extractv2sfsf"
+  [(set (match_operand:SF 0 "register_operand")
+	(vec_select:SF (match_operand:V2SF 1 "register_operand")
+		       (parallel [(match_operand 2 "const_0_or_1_operand")])))]
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
+{
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[1], operands[0], INTVAL (operands[2]),
+			     false);
+      DONE;
+    }
+})
+
 (define_expand "vec_setv2sf"
   [(set (match_operand:V2SF 0 "register_operand" "")
 	(vec_select:V2SF
@@ -295,8 +299,15 @@
 	    (match_dup 0))
 	  (parallel [(match_operand 2 "const_0_or_1_operand" "")
 		     (match_dup 3)])))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
 {
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[0], operands[1], INTVAL (operands[2]),
+			     true);
+      DONE;
+    }
+
   /* We don't have an insert instruction, so we duplicate the float, and
      then use a PUL instruction.  */
   rtx temp = gen_reg_rtx (V2SFmode);
@@ -310,7 +321,7 @@
   [(match_operand:V2SF 0 "register_operand")
    (match_operand:SF 1 "register_operand")
    (match_operand:SF 2 "register_operand")]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
 {
   if (BYTES_BIG_ENDIAN)
     emit_insn (gen_vec_concatv2sf (operands[0], operands[1], operands[2]));
@@ -324,7 +335,7 @@
   [(set (match_operand:SF 0 "register_operand")
 	(vec_select:SF (match_operand:V2SF 1 "register_operand")
 		       (parallel [(match_dup 2)])))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
   { operands[2] = GEN_INT (BYTES_BIG_ENDIAN); })
 
 ; cvt.s.pu - Floating Point Convert Pair Upper to Single Floating Point
@@ -332,7 +343,7 @@
   [(set (match_operand:SF 0 "register_operand")
 	(vec_select:SF (match_operand:V2SF 1 "register_operand")
 		       (parallel [(match_dup 2)])))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
   { operands[2] = GEN_INT (!BYTES_BIG_ENDIAN); })
 
 ; alnv.ps - Floating Point Align Variable
@@ -342,7 +353,7 @@
 		      (match_operand:V2SF 2 "register_operand" "f")
 		      (match_operand:SI 3 "register_operand" "d")]
 		     UNSPEC_ALNV_PS))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
+  "TARGET_HARD_FLOAT && (TARGET_PAIRED_SINGLE_FLOAT || TARGET_VFPU)"
   "alnv.ps\t%0,%1,%2,%3"
   [(set_attr "type" "fmove")
    (set_attr "mode" "SF")])
@@ -361,8 +372,13 @@
 (define_expand "reduc_plus_scal_v2sf"
   [(match_operand:SF 0 "register_operand" "=f")
    (match_operand:V2SF 1 "register_operand" "f")]
-  "TARGET_HARD_FLOAT && TARGET_MIPS3D"
+  "TARGET_HARD_FLOAT && (TARGET_MIPS3D || TARGET_VFPU)"
   {
+    if (TARGET_VFPU)
+      {
+	emit_insn (gen_vfpu_vfad_p (operands[0], operands[1]));
+	DONE;
+      }
     rtx temp = gen_reg_rtx (V2SFmode);
     emit_insn (gen_mips_addr_ps (temp, operands[1], operands[1]));
     rtx lane = BYTES_BIG_ENDIAN ? const1_rtx : const0_rtx;
@@ -711,28 +727,6 @@
 {
   mips_expand_vcondv2sf (operands[0], operands[1], operands[2],
 			 GET_CODE (operands[3]), operands[4], operands[5]);
-  DONE;
-})
-
-(define_expand "sminv2sf3"
-  [(set (match_operand:V2SF 0 "register_operand")
-	(smin:V2SF (match_operand:V2SF 1 "register_operand")
-		   (match_operand:V2SF 2 "register_operand")))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
-{
-  mips_expand_vcondv2sf (operands[0], operands[1], operands[2],
-			 LE, operands[1], operands[2]);
-  DONE;
-})
-
-(define_expand "smaxv2sf3"
-  [(set (match_operand:V2SF 0 "register_operand")
-	(smax:V2SF (match_operand:V2SF 1 "register_operand")
-		   (match_operand:V2SF 2 "register_operand")))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
-{
-  mips_expand_vcondv2sf (operands[0], operands[1], operands[2],
-			 LE, operands[2], operands[1]);
   DONE;
 })
 

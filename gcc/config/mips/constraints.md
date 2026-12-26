@@ -81,8 +81,35 @@
 (define_register_constraint "B" "COP0_REGS"
   "@internal")
 
-(define_register_constraint "C" "COP2_REGS"
-  "@internal")
+(define_register_constraint "C" "TARGET_VFPU ? VFPU_REGS : COP2_REGS"
+  "A coprocessor 2 register.  With @option{-mvfpu}, this is a register of
+   the VFPU: one that starts a column for a quad, a matrix for a matrix.")
+
+(define_register_constraint "Yv" "TARGET_VFPU ? VFPU_REGS : NO_REGS"
+  "@internal
+   A VFPU register.")
+
+(define_register_constraint "Ym" "TARGET_VFPU ? VFPU_CC_REGS : NO_REGS"
+  "@internal
+   The condition codes of the VFPU.")
+
+(define_constraint "Yo"
+  "@internal
+   A vector constant that one VFPU instruction can load."
+  (and (match_code "const_vector")
+       (match_test "TARGET_VFPU && mips_vfpu_const_insns (op) == 1")))
+
+(define_constraint "Yk"
+  "@internal
+   A vector constant that a VFPU instruction and its prefix can load."
+  (and (match_code "const_vector")
+       (match_test "TARGET_VFPU && mips_vfpu_const_insns (op) == 2")))
+
+(define_constraint "Yq"
+  "@internal
+   A constant that vfim.s can load."
+  (and (match_code "const_double")
+       (match_test "TARGET_VFPU && mips_vfpu_half_constant_p (op)")))
 
 (define_register_constraint "D" "COP3_REGS"
   "@internal")

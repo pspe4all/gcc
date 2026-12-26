@@ -512,3 +512,19 @@ Use Loongson EXTension (EXT) instructions.
 mloongson-ext2
 Target Var(TARGET_LOONGSON_EXT2)
 Use Loongson EXTension R2 (EXT2) instructions.
+
+mvfpu
+Target Var(TARGET_VFPU)
+Use the registers and the instructions of the Allegrex's VFPU for vectors.
+
+mvfpu-scalar
+Target Var(TARGET_VFPU_SCALAR)
+Also use the VFPU for ordinary single-precision numbers.
+
+mvfpu-preserved
+Target Var(TARGET_VFPU_PRESERVED)
+Rely on called functions to preserve M400 to M700.
+
+mvfpu-regs=
+Target RejectNegative Joined Var(mips_vfpu_regs_string)
+-mvfpu-regs=m0-m<last>	Only use these matrices of the VFPU (last: 4 to 7).

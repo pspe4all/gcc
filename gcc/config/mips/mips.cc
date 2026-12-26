@@ -265,7 +265,10 @@ enum mips_builtin_type {
   MIPS_BUILTIN_MSA_TEST_BRANCH,
 
   /* For generating bposge32 branch instructions in MIPS32 DSP ASE.  */
-  MIPS_BUILTIN_BPOSGE32
+  MIPS_BUILTIN_BPOSGE32,
+
+  /* A function of mips-vfpu.def.  */
+  MIPS_BUILTIN_VFPU
 };
 
 /* Invoke MACRO (COND) for each C.cond.fmt condition.  */
@@ -509,6 +512,9 @@ static const char *mips_base_align_loops; /* align_loops */
 static const char *mips_base_align_jumps; /* align_jumps */
 static const char *mips_base_align_functions; /* align_functions */
 
+/* The last matrix of the VFPU that GCC may use.  See -mvfpu-regs=.  */
+static unsigned int mips_vfpu_last_matrix = 7;
+
 /* Index [M][R] is true if register R is allowed to hold a value of mode M.  */
 static bool mips_hard_regno_mode_ok_p[MAX_MACHINE_MODE][FIRST_PSEUDO_REGISTER];
 
@@ -602,7 +608,40 @@ const enum reg_class mips_regno_to_class[FIRST_PSEUDO_REGISTER] = {
   COP3_REGS,	COP3_REGS,	COP3_REGS,	COP3_REGS,
   DSP_ACC_REGS,	DSP_ACC_REGS,	DSP_ACC_REGS,	DSP_ACC_REGS,
   DSP_ACC_REGS,	DSP_ACC_REGS,	ALL_REGS,	ALL_REGS,
-  ALL_REGS,	ALL_REGS,	ALL_REGS,	ALL_REGS
+  ALL_REGS,	ALL_REGS,	ALL_REGS,	ALL_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_REGS,	VFPU_REGS,	VFPU_REGS,	VFPU_REGS,
+  VFPU_CC_REGS
 };
 
 static tree mips_handle_code_readable_attr (tree *, tree, tree, int, bool *);
@@ -2671,6 +2710,12 @@ mips_valid_offset_p (rtx x, machine_mode mode)
       && !SMALL_OPERAND (INTVAL (x) + GET_MODE_SIZE (mode) - UNITS_PER_WORD))
     return false;
 
+  /* The offsets of lv and sv are multiples of 4.  */
+  if (TARGET_VFPU
+      && (INTVAL (x) & 3) != 0
+      && (mode == SFmode || mode == SImode || VFPU_MODE_P (mode)))
+    return false;
+
   /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
   if (MSA_SUPPORTED_MODE_P (mode)
       && !mips_signed_immediate_p (INTVAL (x), 10,
@@ -2749,6 +2794,14 @@ mips_classify_address (struct mips_address_info *info, rtx x,
 	 of _gp. */
       info->symbol_type
 	= mips_classify_symbolic_expression (info->offset, SYMBOL_CONTEXT_MEM);
+      if (TARGET_VFPU && (mode == SFmode || mode == SImode
+			  || VFPU_MODE_P (mode)))
+	{
+	  rtx base, offset;
+	  split_const (info->offset, &base, &offset);
+	  if ((INTVAL (offset) & 3) != 0)
+	    return false;
+	}
       return (mips_valid_base_register_p (info->reg, mode, strict_p)
 	      && mips_valid_lo_sum_p (info->symbol_type, mode));
 
@@ -3056,8 +3109,18 @@ mips_const_insns (rtx x)
       if (MSA_SUPPORTED_MODE_P (GET_MODE (x))
 	  && mips_const_vector_same_int_p (x, GET_MODE (x), -512, 511))
 	return 1;
+      if (TARGET_VFPU)
+	{
+	  if (GET_MODE_CLASS (GET_MODE (x)) == MODE_VECTOR_BOOL)
+	    return 1;
+	  int insns = mips_vfpu_const_insns (x);
+	  if (insns)
+	    return insns;
+	}
       /* Fall through.  */
     case CONST_DOUBLE:
+      if (TARGET_VFPU_SCALAR && mips_vfpu_half_constant_p (x))
+	return 1;
       /* Allow zeros for normal mode, where we can use $0.  */
       return !TARGET_MIPS16 && x == CONST0_RTX (GET_MODE (x)) ? 1 : 0;
 
@@ -3911,7 +3974,8 @@ mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
   if (!register_operand (dest, mode)
       && !register_operand (src, mode)
       && (TARGET_MIPS16 || !const_0_operand (src, mode)
-	  || MSA_SUPPORTED_MODE_P (mode)))
+	  || MSA_SUPPORTED_MODE_P (mode)
+	  || (TARGET_VFPU && VFPU_MODE_P (mode) && GET_MODE_SIZE (mode) > 8)))
     {
       mips_emit_move (dest, force_reg (mode, src));
       return true;
@@ -4240,6 +4304,9 @@ mips_set_reg_reg_piece_cost (machine_mode mode, unsigned int units)
 static int
 mips_set_reg_reg_cost (machine_mode mode)
 {
+  if (TARGET_VFPU && VFPU_MODE_P (mode))
+    return COSTS_N_INSNS (GET_MODE_SIZE (mode) == 64 ? 4 : 1);
+
   switch (GET_MODE_CLASS (mode))
     {
     case MODE_CC:
@@ -5355,6 +5422,10 @@ mips_output_move (rtx dest, rtx src)
   bool msa_p = MSA_SUPPORTED_MODE_P (mode);
   enum mips_symbol_type symbol_type;
 
+  if (TARGET_VFPU)
+    if (const char *templ = mips_vfpu_output_move (dest, src))
+      return templ;
+
   if (mips_split_move_p (dest, src, SPLIT_IF_NECESSARY))
     return "#";
 
@@ -6117,6 +6188,24 @@ mips_init_cumulative_args (CUMULATIVE_ARGS *cum, tree fntype)
   cum->gp_reg_found = (cum->prototype && stdarg_p (fntype));
 }
 
+/* If argument ARG goes to the VFPU's part of the argument registers, store
+   the first of its columns in *COLUMN, or VFPU_ARG_COLUMNS if it goes on the
+   stack, and return true.  Unnamed vectors are passed by reference.  */
+
+static bool
+mips_vfpu_arg_p (const CUMULATIVE_ARGS *cum, const function_arg_info &arg,
+		 unsigned int *column)
+{
+  if (!arg.named || !mips_vfpu_type_p (arg.type))
+    return false;
+
+  unsigned int columns = int_size_in_bytes (arg.type) == 64 ? 4 : 1;
+  *column = ROUND_UP (cum->vfpu_columns, columns);
+  if (*column + columns > VFPU_ARG_COLUMNS)
+    *column = VFPU_ARG_COLUMNS;
+  return true;
+}
+
 /* Fill INFO with information about a single argument.  CUM is the
    cumulative state for earlier arguments.  MODE is the mode of this
    argument and TYPE is its type (if known).  NAMED is true if this
@@ -6146,6 +6235,10 @@ mips_get_arg_info (struct mips_arg_info *info, const CUMULATIVE_ARGS *cum,
       info->fpr_p = ((GET_MODE_CLASS (mode) == MODE_FLOAT
 		      || mode == V2SFmode)
 		     && GET_MODE_SIZE (mode) <= UNITS_PER_FPVALUE);
+      /* Without EABI_FLOAT_VARARGS_P, va_arg only looks for a structure
+	 of one float in the integer registers.  */
+      if (TARGET_ALLEGREX && !named && !EABI_FLOAT_VARARGS_P)
+	info->fpr_p = false;
       break;
 
     case ABI_32:
@@ -6279,6 +6372,12 @@ mips_function_arg (cumulative_args_t cum_v, const function_arg_info &arg)
       else
 	return NULL;
     }
+
+  unsigned int column;
+  if (mips_vfpu_arg_p (cum, arg, &column))
+    return (column < VFPU_ARG_COLUMNS
+	    ? gen_rtx_REG (arg.mode, VFPU_ARG_FIRST + column * 4)
+	    : NULL);
 
   mips_get_arg_info (&info, cum, arg.mode, arg.type, arg.named);
 
@@ -6434,6 +6533,23 @@ mips_function_arg_advance (cumulative_args_t cum_v,
   CUMULATIVE_ARGS *cum = get_cumulative_args (cum_v);
   struct mips_arg_info info;
 
+  unsigned int column;
+  if (mips_vfpu_arg_p (cum, arg, &column))
+    {
+      unsigned int words = int_size_in_bytes (arg.type) / UNITS_PER_WORD;
+      if (column < VFPU_ARG_COLUMNS)
+	cum->vfpu_columns = column + (words == 16 ? 4 : 1);
+      else
+	{
+	  /* Once a vector is on the stack, all the next ones are too.  */
+	  cum->vfpu_columns = VFPU_ARG_COLUMNS;
+	  cum->stack_words
+	    = ROUND_UP (cum->stack_words, MIN (words, 4)) + words;
+	}
+      cum->arg_number++;
+      return;
+    }
+
   mips_get_arg_info (&info, cum, arg.mode, arg.type, arg.named);
 
   if (!info.fpr_p)
@@ -6468,6 +6584,10 @@ static int
 mips_arg_partial_bytes (cumulative_args_t cum, const function_arg_info &arg)
 {
   struct mips_arg_info info;
+  unsigned int column;
+
+  if (mips_vfpu_arg_p (get_cumulative_args (cum), arg, &column))
+    return 0;
 
   mips_get_arg_info (&info, get_cumulative_args (cum),
 		     arg.mode, arg.type, arg.named);
@@ -6579,9 +6699,12 @@ mips_pad_reg_upward (machine_mode mode, tree type)
 static bool
 mips_pass_by_reference (cumulative_args_t, const function_arg_info &arg)
 {
+  if (arg.named && mips_vfpu_type_p (arg.type))
+    return false;
+
   if (mips_abi == ABI_EABI)
     {
-      int size;
+      HOST_WIDE_INT size;
 
       /* ??? How should SCmode be handled?  */
       if (arg.mode == DImode || arg.mode == DFmode
@@ -6590,6 +6713,17 @@ mips_pass_by_reference (cumulative_args_t, const function_arg_info &arg)
 	return 0;
 
       size = arg.type_size_in_bytes ();
+
+      /* A structure of 8 bytes that is aligned on 8 has DImode, unless a
+	 vector gives it a vector mode or, without the VFPU, BLKmode.  Treat
+	 them all alike, so that the options don't change the convention.  */
+      if (TARGET_ALLEGREX
+	  && size == 8
+	  && AGGREGATE_TYPE_P (arg.type)
+	  && TYPE_ALIGN (arg.type) == 64
+	  && (arg.mode == BLKmode || VECTOR_MODE_P (arg.mode)))
+	return 0;
+
       return size == -1 || size > UNITS_PER_WORD;
     }
   else
@@ -6707,6 +6841,9 @@ mips_return_in_msb (const_tree valtype)
 static bool
 mips_return_mode_in_fpr_p (machine_mode mode)
 {
+  /* This is a structure that contains just a pair.  */
+  if (TARGET_VFPU && mode == V2SFmode)
+    return false;
   gcc_assert (TARGET_PAIRED_SINGLE_FLOAT || mode != V2SFmode);
   return ((GET_MODE_CLASS (mode) == MODE_FLOAT
 	   || mode == V2SFmode
@@ -6780,6 +6917,9 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
       tree fields[2];
       int unsigned_p;
       const_tree func;
+
+      if (mips_vfpu_type_p (valtype))
+	return gen_rtx_REG (TYPE_MODE (valtype), VFPU_RETURN);
 
       if (fn_decl_or_type && DECL_P (fn_decl_or_type))
 	func = fn_decl_or_type;
@@ -6930,6 +7070,9 @@ mips_libcall_value (machine_mode mode, const_rtx fun ATTRIBUTE_UNUSED)
 static bool
 mips_function_value_regno_p (const unsigned int regno)
 {
+  if (TARGET_VFPU && regno == VFPU_RETURN)
+    return true;
+
   /* Most types only require one GPR or one FPR for return values but for
      hard-float two FPRs can be used for _Complex types (for all ABIs)
      and long doubles (for n64).  */
@@ -6962,6 +7105,9 @@ mips_function_value_regno_p (const unsigned int regno)
 static bool
 mips_return_in_memory (const_tree type, const_tree fndecl ATTRIBUTE_UNUSED)
 {
+  if (mips_vfpu_type_p (type))
+    return false;
+
   if (TARGET_OLDABI)
     /* Ensure that any floating point vector types are returned via memory
        even if they are supported through a vector mode with some ASEs.  */
@@ -9489,6 +9635,12 @@ mips_print_operand (FILE *file, rtx op, int letter)
   gcc_assert (op);
   code = GET_CODE (op);
 
+  if (code == REG && VFPU_REG_P (REGNO (op)))
+    {
+      mips_vfpu_print_reg (file, op, letter);
+      return;
+    }
+
   switch (letter)
     {
     case 'E':
@@ -9717,7 +9869,10 @@ mips_print_operand_address (FILE *file, machine_mode /*mode*/, rtx x)
 {
   struct mips_address_info addr;
 
-  if (mips_classify_address (&addr, x, word_mode, true))
+  /* With the VFPU, the offsets of words must be multiples of 4.  This may
+     be the address of a byte.  */
+  if (mips_classify_address (&addr, x,
+			     TARGET_VFPU ? QImode : word_mode, true))
     switch (addr.type)
       {
       case ADDRESS_REG:
@@ -11585,6 +11740,27 @@ mips_compute_frame_info (void)
       frame->fp_sp_offset = offset - UNITS_PER_HWFPVALUE;
     }
 
+  /* Save the callee-saved columns of the VFPU that are used at all.  The
+     unwinder can't restore them, so functions that something can come back
+     into must save them all.  */
+  if (TARGET_VFPU)
+    {
+      if (mips_vfpu_save_all_p ())
+	for (regno = VFPU_SAVED_REG_FIRST; regno <= VFPU_REG_LAST; regno++)
+	  if (!fixed_regs[regno] && !global_regs[regno])
+	    df_set_regs_ever_live (regno, true);
+
+      for (regno = VFPU_SAVED_REG_FIRST; regno <= VFPU_REG_LAST; regno++)
+	if (mips_save_reg_p (regno))
+	  frame->vfpu_mask |= 1 << ((regno - VFPU_SAVED_REG_FIRST) / 4);
+
+      if (frame->vfpu_mask)
+	{
+	  offset = ROUND_UP (offset, 16) + 16 * popcount_hwi (frame->vfpu_mask);
+	  frame->vfpu_sp_offset = offset - 16;
+	}
+    }
+
   /* Add in space for the interrupt context information.  */
   if (cfun->machine->interrupt_handler_p)
     {
@@ -12097,6 +12273,30 @@ umips_build_save_restore (mips_save_restore_fn fn,
   *offset -= UNITS_PER_WORD * nregs;
 
   return true;
+}
+
+/* Save the VFPU columns that the current function must preserve if SAVE_P,
+   otherwise restore them.  SP_OFFSET is as for the function below.  There is
+   no unwind information for them.  */
+
+static void
+mips_save_restore_vfpu (HOST_WIDE_INT sp_offset, bool save_p)
+{
+  HOST_WIDE_INT offset = cfun->machine->frame.vfpu_sp_offset - sp_offset;
+
+  for (int i = 15; i >= 0; i--)
+    if (BITSET_P (cfun->machine->frame.vfpu_mask, i))
+      {
+	rtx mem = gen_frame_mem (V4SFmode, plus_constant (Pmode,
+							  stack_pointer_rtx,
+							  offset));
+	rtx reg = gen_rtx_REG (V4SFmode, VFPU_SAVED_REG_FIRST + 4 * i);
+	if (save_p)
+	  mips_emit_move (mem, reg);
+	else
+	  mips_emit_move (reg, mem);
+	offset -= 16;
+      }
 }
 
 /* Call FN for each register that is saved by the current function.
@@ -12638,7 +12838,8 @@ mips_expand_prologue (void)
   /* Save the registers.  Allocate up to MIPS_MAX_FIRST_STACK_STEP
      bytes beforehand; this is enough to cover the register save area
      without going out of range.  */
-  if (((frame->mask | frame->fmask | frame->acc_mask) != 0)
+  if (((frame->mask | frame->fmask | frame->acc_mask
+	| frame->vfpu_mask) != 0)
       || frame->num_cop0_regs > 0)
     {
       HOST_WIDE_INT step1;
@@ -12797,6 +12998,7 @@ mips_expand_prologue (void)
 	    }
 	  mips_for_each_saved_acc (size, mips_save_reg);
 	  mips_for_each_saved_gpr_and_fpr (size, mips_save_reg);
+	  mips_save_restore_vfpu (size, true);
 	}
     }
 
@@ -13070,7 +13272,7 @@ mips_expand_epilogue (bool sibcall_p)
 
   /* If we need to restore registers, deallocate as much stack as
      possible in the second step without going out of range.  */
-  if ((frame->mask | frame->fmask | frame->acc_mask) != 0
+  if ((frame->mask | frame->fmask | frame->acc_mask | frame->vfpu_mask) != 0
       || frame->num_cop0_regs > 0)
     {
       step2 = MIN (step1, MIPS_MAX_FIRST_STACK_STEP);
@@ -13120,6 +13322,7 @@ mips_expand_epilogue (bool sibcall_p)
   else
     {
       /* Restore the registers.  */
+      mips_save_restore_vfpu (frame->total_size - step2, false);
       mips_for_each_saved_acc (frame->total_size - step2, mips_restore_reg);
       mips_for_each_saved_gpr_and_fpr (frame->total_size - step2,
 				       mips_restore_reg);
@@ -13304,6 +13507,26 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
   size = GET_MODE_SIZE (mode);
   mclass = GET_MODE_CLASS (mode);
 
+  if (VFPU_REG_P (regno))
+    {
+      unsigned int reg = regno - VFPU_REG_FIRST;
+      if (!TARGET_VFPU)
+	return false;
+      if (mode == SFmode || mode == SImode)
+	return true;
+      return VFPU_MODE_P (mode) && reg % (size / UNITS_PER_WORD) == 0;
+    }
+
+  if (regno == VFPU_CC_REGNUM)
+    return TARGET_VFPU && (mode == V2BImode || mode == V4BImode
+			   || mode == CCVFmode);
+  if (mode == CCVFmode)
+    return false;
+
+  if (TARGET_VFPU && VFPU_MODE_P (mode)
+      && (size > 8 || !GP_REG_P (regno)))
+    return false;
+
   if (GP_REG_P (regno) && mode != CCFmode && !MSA_SUPPORTED_MODE_P (mode))
     return ((regno - GP_REG_FIRST) & 1) == 0 || size <= UNITS_PER_WORD;
 
@@ -13433,6 +13656,12 @@ static bool
 mips_hard_regno_call_part_clobbered (unsigned int, unsigned int regno,
 				     machine_mode mode)
 {
+  /* The ABI says that a function preserves M400 to M700, but not all
+     existing code does: save them in functions that use them, and don't
+     keep anything there during a call.  */
+  if (VFPU_SAVED_REG_P (regno))
+    return TARGET_VFPU && !TARGET_VFPU_PRESERVED;
+
   if (TARGET_FLOATXX
       && hard_regno_nregs (regno, mode) == 1
       && FP_REG_P (regno)
@@ -13596,6 +13825,10 @@ mips_preferred_reload_class (rtx x, reg_class_t rclass)
   if (mips_dangerous_for_la25_p (x) && reg_class_subset_p (LEA_REGS, rclass))
     return LEA_REGS;
 
+  if (TARGET_VFPU && VFPU_MODE_P (GET_MODE (x))
+      && reg_class_subset_p (VFPU_REGS, rclass))
+    return VFPU_REGS;
+
   if (reg_class_subset_p (FP_REGS, rclass)
       && mips_mode_ok_for_mov_fmt_p (GET_MODE (x)))
     return FP_REGS;
@@ -13651,6 +13884,13 @@ mips_move_to_gpr_cost (reg_class_t from)
       /* MFC1, etc.  */
       return 4;
 
+    case VFPU_REGS:
+      /* MFV isn't pipelined.  */
+      return 7;
+
+    case VFPU_CC_REGS:
+      return 8;
+
     case COP0_REGS:
     case COP2_REGS:
     case COP3_REGS:
@@ -13684,6 +13924,12 @@ mips_move_from_gpr_cost (reg_class_t to)
       /* MTC1, etc.  */
       return 4;
 
+    case VFPU_REGS:
+      return 4;
+
+    case VFPU_CC_REGS:
+      return 6;
+
     case COP0_REGS:
     case COP2_REGS:
     case COP3_REGS:
@@ -13708,6 +13954,9 @@ mips_register_move_cost (machine_mode mode,
 
   from = mips_canonicalize_move_class (from);
   to = mips_canonicalize_move_class (to);
+
+  if (from == VFPU_REGS && to == VFPU_REGS)
+    return GET_MODE_SIZE (mode) == 64 ? 8 : 2;
 
   /* Handle moves that can be done without using general-purpose registers.  */
   if (from == FP_REGS)
@@ -13753,6 +14002,13 @@ mips_register_priority (int hard_regno)
 static int
 mips_memory_move_cost (machine_mode mode, reg_class_t rclass, bool in)
 {
+  if (reg_class_subset_p (rclass, VFPU_REGS) && rclass != NO_REGS)
+    {
+      int size = GET_MODE_SIZE (mode);
+      return (mips_cost->memory_latency
+	      + (size == 8 ? 2 : size == 64 ? 6 : 0));
+    }
+
   return (mips_cost->memory_latency
 	  + memory_move_secondary_cost (mode, rclass, in));
 }
@@ -13812,6 +14068,23 @@ mips_secondary_reload_class (enum reg_class rclass,
 	return M16_REGS;
 
       return NO_REGS;
+    }
+
+  if (TARGET_VFPU)
+    {
+      /* Only GPRs can be copied to and from VFPU_CC.  */
+      if (rclass == VFPU_CC_REGS)
+	return GP_REG_P (regno) ? NO_REGS : GR_REGS;
+      if (regno == VFPU_CC_REGNUM)
+	return reg_class_subset_p (rclass, GR_REGS) ? NO_REGS : GR_REGS;
+
+      /* The VFPU has its own loads and stores.  Everything else but
+	 GPRs goes through a GPR.  */
+      if (reg_class_subset_p (rclass, VFPU_REGS))
+	return (regno < 0 || GP_REG_P (regno) || VFPU_REG_P (regno)
+		? NO_REGS : GR_REGS);
+      if (regno >= 0 && VFPU_REG_P (regno))
+	return reg_class_subset_p (rclass, GR_REGS) ? NO_REGS : GR_REGS;
     }
 
   /* Copying from accumulator registers to anywhere other than a general
@@ -13882,6 +14155,10 @@ mips_valid_pointer_mode (scalar_int_mode mode)
 static bool
 mips_vector_mode_supported_p (machine_mode mode)
 {
+  if (TARGET_VFPU
+      && (VFPU_MODE_P (mode) || mode == V2BImode || mode == V4BImode))
+    return true;
+
   switch (mode)
     {
     case E_V2SFmode:
@@ -13919,6 +14196,67 @@ mips_scalar_mode_supported_p (scalar_mode mode)
   return default_scalar_mode_supported_p (mode);
 }
 
+/* Return true if moves of vector mode MODE, which the VFPU shares with
+   other extensions, are available.  */
+
+bool
+mips_vector_moves_p (machine_mode mode)
+{
+  if (TARGET_VFPU)
+    return VFPU_MODE_P (mode);
+
+  switch (mode)
+    {
+    case E_V2SFmode:
+      return TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT;
+    case E_V2SImode:
+      return TARGET_HARD_FLOAT && TARGET_LOONGSON_MMI;
+    case E_V4SFmode:
+    case E_V4SImode:
+      return ISA_HAS_MSA;
+    default:
+      return false;
+    }
+}
+
+/* Implement TARGET_VECTORIZE_GET_MASK_MODE.  */
+
+static opt_machine_mode
+mips_get_mask_mode (machine_mode mode)
+{
+  if (TARGET_VFPU && GET_MODE_UNIT_SIZE (mode) == 4)
+    {
+      if (GET_MODE_SIZE (mode) == 8)
+	return V2BImode;
+      if (GET_MODE_SIZE (mode) == 16)
+	return V4BImode;
+    }
+  return default_get_mask_mode (mode);
+}
+
+/* Implement TARGET_VECTOR_ALIGNMENT.  The largest vectors of the PSP are
+   matrices, whose columns only need 16 bytes.  */
+
+static HOST_WIDE_INT
+mips_vector_alignment (const_tree type)
+{
+  HOST_WIDE_INT align = default_vector_alignment (type);
+  if (TARGET_ALLEGREX && mips_abi == ABI_EABI)
+    align = MIN (align, 128);
+  return align;
+}
+
+/* Implement TARGET_CLASS_LIKELY_SPILLED_P.  A product of matrices needs up
+   to three of the eight matrices, and the arguments of a function can fill
+   four of them: don't keep the arguments there for longer than needed.  */
+
+static bool
+mips_class_likely_spilled_p (reg_class_t rclass)
+{
+  return ((TARGET_VFPU && rclass == VFPU_REGS)
+	  || default_class_likely_spilled_p (rclass));
+}
+
 /* Implement TARGET_VECTORIZE_PREFERRED_SIMD_MODE.  */
 
 static machine_mode
@@ -13927,6 +14265,10 @@ mips_preferred_simd_mode (scalar_mode mode)
   if (TARGET_PAIRED_SINGLE_FLOAT
       && mode == SFmode)
     return V2SFmode;
+
+  /* The VFPU flushes denormals and doesn't round as IEEE 754 says.  */
+  if (TARGET_VFPU && mode == SFmode && flag_unsafe_math_optimizations)
+    return V4SFmode;
 
   if (!ISA_HAS_MSA)
     return word_mode;
@@ -15797,6 +16139,7 @@ AVAIL_NON_MIPS16 (dspr2_32, !TARGET_64BIT && TARGET_DSPR2)
 AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
 AVAIL_MIPS16E2_OR_NON_MIPS16 (cache, TARGET_CACHE_BUILTIN)
 AVAIL_NON_MIPS16 (msa, TARGET_MSA)
+AVAIL_NON_MIPS16 (vfpu, TARGET_VFPU)
 AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
 
 /* Construct a mips_builtin_description from the given arguments.
@@ -16214,6 +16557,12 @@ AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
 #define CODE_FOR_mipsr6_max_a_d CODE_FOR_fmax_a_df
 #define CODE_FOR_mipsr6_class_s CODE_FOR_fclass_sf
 #define CODE_FOR_mipsr6_class_d CODE_FOR_fclass_df
+
+/* Define a function __builtin_vfpu_<INSN> that maps to pattern vfpu_<INSN>.
+   The suffix gives the number of lanes: s, p, t or q.  */
+#define VFPU_BUILTIN(INSN, FUNCTION_TYPE)				\
+  { CODE_FOR_vfpu_ ## INSN, MIPS_FP_COND_f, "__builtin_vfpu_" #INSN,	\
+    MIPS_BUILTIN_DIRECT, FUNCTION_TYPE, mips_builtin_avail_vfpu, true }
 
 static const struct mips_builtin_description mips_builtins[] = {
 #define MIPS_GET_FCSR 0
@@ -17044,6 +17393,79 @@ static const struct mips_builtin_description mips_builtins[] = {
   MIPSR6_BUILTIN_PURE (max_a_d, MIPS_DF_FTYPE_DF_DF),
   MIPSR6_BUILTIN_PURE (class_s, MIPS_SF_FTYPE_SF),
   MIPSR6_BUILTIN_PURE (class_d, MIPS_DF_FTYPE_DF),
+
+  /* The VFPU of the Allegrex.  */
+  VFPU_BUILTIN (vdot_p, MIPS_SF_FTYPE_V2SF_V2SF),
+  VFPU_BUILTIN (vfad_p, MIPS_SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vavg_p, MIPS_SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vrot_p, MIPS_V2SF_FTYPE_SF_SI),
+  VFPU_BUILTIN (vdot_q, MIPS_SF_FTYPE_V4SF_V4SF),
+  VFPU_BUILTIN (vfad_q, MIPS_SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vavg_q, MIPS_SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vrot_q, MIPS_V4SF_FTYPE_SF_SI),
+  VFPU_BUILTIN (vdot_t, MIPS_SF_FTYPE_V4SF_V4SF),
+  VFPU_BUILTIN (vhdp_q, MIPS_SF_FTYPE_V4SF_V4SF),
+  VFPU_BUILTIN (vcrsp_t, MIPS_V4SF_FTYPE_V4SF_V4SF),
+  VFPU_BUILTIN (vqmul_q, MIPS_V4SF_FTYPE_V4SF_V4SF),
+  VFPU_BUILTIN (vrcp_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vrcp_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vrcp_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vnrcp_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vnrcp_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vnrcp_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vrsq_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vrsq_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vrsq_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vsqrt_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vsqrt_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vsqrt_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vsin_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vsin_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vsin_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vnsin_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vnsin_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vnsin_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vcos_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vcos_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vcos_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vasin_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vasin_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vasin_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vexp2_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vexp2_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vexp2_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vrexp2_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vrexp2_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vrexp2_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vlog2_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vlog2_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vlog2_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vsat0_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vsat0_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vsat0_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vsat1_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vsat1_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vsat1_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vsgn_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vsgn_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vsgn_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vocp_s, MIPS_SF_FTYPE_SF),
+  VFPU_BUILTIN (vocp_p, MIPS_V2SF_FTYPE_V2SF),
+  VFPU_BUILTIN (vocp_q, MIPS_V4SF_FTYPE_V4SF),
+  VFPU_BUILTIN (vmscl_q, MIPS_V16SF_FTYPE_V16SF_SF),
+  VFPU_BUILTIN (mgetc_q, MIPS_V4SF_FTYPE_V16SF_SI),
+  VFPU_BUILTIN (mgetr_q, MIPS_V4SF_FTYPE_V16SF_SI),
+  VFPU_BUILTIN (msetc_q, MIPS_V16SF_FTYPE_V16SF_V4SF_SI),
+  VFPU_BUILTIN (msetr_q, MIPS_V16SF_FTYPE_V16SF_V4SF_SI),
+  VFPU_BUILTIN (mset_q, MIPS_V16SF_FTYPE_V4SF_V4SF_V4SF_V4SF),
+
+  /* These must be the last ones: see mips_expand_builtin.  */
+#define VFPU_OP(NAME, FUNCTION_TYPE, KIND, LOW, HIGH)			\
+  { CODE_FOR_nothing, MIPS_FP_COND_f, "__builtin_vfpu_" #NAME,		\
+    MIPS_BUILTIN_VFPU, FUNCTION_TYPE, mips_builtin_avail_vfpu,		\
+    VFPU_OP_##KIND < VFPU_OP_RANDOM },
+#include "mips-vfpu.def"
+#undef VFPU_OP
 };
 
 /* Index I is the function declaration for mips_builtins[I], or null if the
@@ -17118,6 +17540,7 @@ mips_build_cvpointer_type (void)
 #define MIPS_ATYPE_V16QI mips_builtin_vector_type (intQI_type_node, V16QImode)
 #define MIPS_ATYPE_V2DF mips_builtin_vector_type (double_type_node, V2DFmode)
 #define MIPS_ATYPE_V4SF mips_builtin_vector_type (float_type_node, V4SFmode)
+#define MIPS_ATYPE_V16SF mips_builtin_vector_type (float_type_node, V16SFmode)
 
 #define MIPS_ATYPE_UV2DI					\
   mips_builtin_vector_type (long_long_unsigned_type_node, V2DImode)
@@ -17859,6 +18282,10 @@ mips_expand_builtin (tree exp, rtx target, rtx subtarget ATTRIBUTE_UNUSED,
 
     case MIPS_BUILTIN_BPOSGE32:
       return mips_expand_builtin_bposge (d->builtin_type, target);
+
+    case MIPS_BUILTIN_VFPU:
+      return mips_vfpu_expand_builtin (fcode + VFPU_OP_MAX
+				       - ARRAY_SIZE (mips_builtins), exp);
     }
   gcc_unreachable ();
 }
@@ -20847,6 +21274,36 @@ mips_option_override (void)
       TARGET_MIPS3D = 0;
     }
 
+  if (TARGET_VFPU_SCALAR && !TARGET_VFPU)
+    TARGET_VFPU = 1;
+  if (TARGET_VFPU
+      && (!TARGET_ALLEGREX || mips_abi != ABI_EABI || !TARGET_HARD_FLOAT_ABI
+	  || TARGET_BIG_ENDIAN || TARGET_PAIRED_SINGLE_FLOAT || ISA_HAS_MSA
+	  || TARGET_LOONGSON_MMI
+	  || (mips_base_compression_flags & MASK_MIPS16) != 0))
+    {
+      error ("%<-mvfpu%> needs %<-march=allegrex%>, %<-mabi=eabi%> and "
+	     "%<-mhard-float%>");
+      TARGET_VFPU = TARGET_VFPU_SCALAR = 0;
+    }
+
+  mips_vfpu_last_matrix = 7;
+  if (TARGET_VFPU && mips_vfpu_regs_string)
+    {
+      const char *range = mips_vfpu_regs_string;
+      if (startswith (range, "m0-m") && IN_RANGE (range[4], '4', '7')
+	  && !range[5])
+	mips_vfpu_last_matrix = range[4] - '0';
+      else
+	error ("bad value (%qs) for %qs", range, "-mvfpu-regs=");
+
+      /* Arguments fill up to four matrices, and a product needs three.  With
+	 fewer than eight, no product may move before the instructions that
+	 copy the arguments elsewhere.  */
+      if (mips_vfpu_last_matrix < 7)
+	flag_schedule_insns = 0;
+    }
+
   if (mips_r10k_cache_barrier != R10K_CACHE_BARRIER_NONE
       && !TARGET_CACHE_BUILTIN)
     {
@@ -20918,7 +21375,8 @@ mips_option_override (void)
 
   for (i = 0; i < FIRST_PSEUDO_REGISTER; i++)
     {
-      if (GP_REG_P (i) || FP_REG_P (i) || ALL_COP_REG_P (i))
+      if (GP_REG_P (i) || FP_REG_P (i) || ALL_COP_REG_P (i)
+	  || VFPU_REG_P (i))
 	mips_dwarf_regno[i] = i;
       else
 	mips_dwarf_regno[i] = INVALID_REGNUM;
@@ -21075,6 +21533,19 @@ mips_conditional_register_usage (void)
       if (!ISA_HAS_CCF)
 	SET_HARD_REG_BIT (accessible_reg_set, FPSW_REGNUM);
       fixed_regs[FPSW_REGNUM] = 1;
+    }
+  if (!TARGET_VFPU)
+    accessible_reg_set &= ~(reg_class_contents[VFPU_REGS]
+			    | reg_class_contents[VFPU_CC_REGS]);
+  else
+    {
+      /* The other matrices belong to somebody else.  */
+      for (int regno = VFPU_REG_FIRST; regno <= VFPU_REG_LAST; regno++)
+	if ((unsigned) (regno - VFPU_REG_FIRST) / 16 > mips_vfpu_last_matrix)
+	  fixed_regs[regno] = 1;
+      for (int regno = VFPU_SAVED_REG_FIRST; regno <= VFPU_REG_LAST; regno++)
+	if (!fixed_regs[regno])
+	  call_used_regs[regno] = 0;
     }
   if (TARGET_MIPS16)
     {
@@ -22198,6 +22669,9 @@ mips_vectorize_vec_perm_const (machine_mode vmode, machine_mode op_mode,
 {
   if (vmode != op_mode)
     return false;
+
+  if (TARGET_VFPU && VFPU_MODE_P (vmode))
+    return mips_vfpu_vec_perm_const (vmode, target, op0, op1, sel);
 
   struct expand_vec_perm_d d;
   int i, nelt, which;
@@ -23623,6 +24097,13 @@ mips_print_patchable_function_entry (FILE *file ATTRIBUTE_UNUSED,
 
 #undef TARGET_PREPARE_PCH_SAVE
 #define TARGET_PREPARE_PCH_SAVE mips_prepare_pch_save
+
+#undef TARGET_CLASS_LIKELY_SPILLED_P
+#define TARGET_CLASS_LIKELY_SPILLED_P mips_class_likely_spilled_p
+#undef TARGET_VECTORIZE_GET_MASK_MODE
+#define TARGET_VECTORIZE_GET_MASK_MODE mips_get_mask_mode
+#undef TARGET_VECTOR_ALIGNMENT
+#define TARGET_VECTOR_ALIGNMENT mips_vector_alignment
 
 #undef TARGET_VECTORIZE_VEC_PERM_CONST
 #define TARGET_VECTORIZE_VEC_PERM_CONST mips_vectorize_vec_perm_const

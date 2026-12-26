@@ -96,6 +96,9 @@
 (define_mode_iterator MSA      [V2DF V4SF V2DI V4SI V8HI V16QI])
 
 ;; Same as MSA.  Used by vcond to iterate two modes.
+;; Those whose moves aren't shared with the VFPU.  See mips-vfpu.md.
+(define_mode_iterator MSA_MOVE [V2DF V2DI V8HI V16QI])
+
 (define_mode_iterator MSA_2    [V2DF V4SF V2DI V4SI V8HI V16QI])
 
 ;; Only used for splitting insert_d and copy_{u,s}.d.
@@ -236,8 +239,8 @@
 			     (V4SF "31") (V8SF "31")])
 
 (define_expand "vec_init<mode><unitmode>"
-  [(match_operand:MSA 0 "register_operand")
-   (match_operand:MSA 1 "")]
+  [(match_operand:MSA_MOVE 0 "register_operand")
+   (match_operand:MSA_MOVE 1 "")]
   "ISA_HAS_MSA"
 {
   mips_expand_vector_init (operands[0], operands[1]);
@@ -319,8 +322,15 @@
   [(match_operand:<UNITMODE> 0 "register_operand")
    (match_operand:IMSA 1 "register_operand")
    (match_operand 2 "const_<indeximm>_operand")]
-  "ISA_HAS_MSA"
+  "ISA_HAS_MSA || (TARGET_VFPU && VFPU_MODE_P (<MODE>mode))"
 {
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[1], operands[0], INTVAL (operands[2]),
+			     false);
+      DONE;
+    }
+
   if (<UNITMODE>mode == QImode || <UNITMODE>mode == HImode)
     {
       rtx dest1 = gen_reg_rtx (SImode);
@@ -337,8 +347,15 @@
   [(match_operand:<UNITMODE> 0 "register_operand")
    (match_operand:FMSA 1 "register_operand")
    (match_operand 2 "const_<indeximm>_operand")]
-  "ISA_HAS_MSA"
+  "ISA_HAS_MSA || (TARGET_VFPU && VFPU_MODE_P (<MODE>mode))"
 {
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[1], operands[0], INTVAL (operands[2]),
+			     false);
+      DONE;
+    }
+
   rtx temp;
   HOST_WIDE_INT val = INTVAL (operands[2]);
 
@@ -391,8 +408,15 @@
   [(match_operand:IMSA 0 "register_operand")
    (match_operand:<UNITMODE> 1 "reg_or_0_operand")
    (match_operand 2 "const_<indeximm>_operand")]
-  "ISA_HAS_MSA"
+  "ISA_HAS_MSA || (TARGET_VFPU && VFPU_MODE_P (<MODE>mode))"
 {
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[0], operands[1], INTVAL (operands[2]),
+			     true);
+      DONE;
+    }
+
   rtx index = GEN_INT (1 << INTVAL (operands[2]));
   emit_insn (gen_msa_insert_<msafmt> (operands[0], operands[1],
 				      operands[0], index));
@@ -403,8 +427,15 @@
   [(match_operand:FMSA 0 "register_operand")
    (match_operand:<UNITMODE> 1 "register_operand")
    (match_operand 2 "const_<indeximm>_operand")]
-  "ISA_HAS_MSA"
+  "ISA_HAS_MSA || (TARGET_VFPU && VFPU_MODE_P (<MODE>mode))"
 {
+  if (TARGET_VFPU)
+    {
+      mips_vfpu_expand_lane (operands[0], operands[1], INTVAL (operands[2]),
+			     true);
+      DONE;
+    }
+
   rtx index = GEN_INT (1 << INTVAL (operands[2]));
   emit_insn (gen_msa_insve_<msafmt_f>_scalar (operands[0], operands[1],
 					      operands[0], index));
@@ -624,7 +655,7 @@
   operands[2] = reg;
 })
 
-(define_insn "neg<mode>2"
+(define_insn "*neg<mode>2"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(neg:FMSA (match_operand:FMSA 1 "register_operand" "f")))]
   "ISA_HAS_MSA"
@@ -657,8 +688,8 @@
    (set_attr "mode" "<MODE>")])
 
 (define_expand "mov<mode>"
-  [(set (match_operand:MSA 0)
-	(match_operand:MSA 1))]
+  [(set (match_operand:MSA_MOVE 0)
+	(match_operand:MSA_MOVE 1))]
   "ISA_HAS_MSA"
 {
   if (mips_legitimize_move (<MODE>mode, operands[0], operands[1]))
@@ -666,8 +697,8 @@
 })
 
 (define_expand "movmisalign<mode>"
-  [(set (match_operand:MSA 0)
-	(match_operand:MSA 1))]
+  [(set (match_operand:MSA_MOVE 0)
+	(match_operand:MSA_MOVE 1))]
   "ISA_HAS_MSA"
 {
   if (mips_legitimize_move (<MODE>mode, operands[0], operands[1]))
@@ -935,7 +966,7 @@
    (set_attr "mode" "<MODE>")])
 
 ;; Floating-point operations
-(define_insn "add<mode>3"
+(define_insn "*add<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(plus:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		   (match_operand:FMSA 2 "register_operand" "f")))]
@@ -944,7 +975,7 @@
   [(set_attr "type" "simd_fadd")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "sub<mode>3"
+(define_insn "*sub<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(minus:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		    (match_operand:FMSA 2 "register_operand" "f")))]
@@ -953,7 +984,7 @@
   [(set_attr "type" "simd_fadd")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "mul<mode>3"
+(define_insn "*mul<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(mult:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		   (match_operand:FMSA 2 "register_operand" "f")))]
@@ -962,7 +993,7 @@
   [(set_attr "type" "simd_fmul")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "div<mode>3"
+(define_insn "*div<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(div:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		  (match_operand:FMSA 2 "register_operand" "f")))]
@@ -991,7 +1022,7 @@
   [(set_attr "type" "simd_fmadd")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "sqrt<mode>2"
+(define_insn "*sqrt<mode>2"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(sqrt:FMSA (match_operand:FMSA 1 "register_operand" "f")))]
   "ISA_HAS_MSA"
@@ -1658,7 +1689,7 @@
   [(V4SF "S2I")
    (V2DF "D2I")])
 
-(define_insn "float<fint><FMSA:mode>2"
+(define_insn "*float<fint><FMSA:mode>2"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(float:FMSA (match_operand:<VIMODE> 1 "register_operand" "f")))]
   "ISA_HAS_MSA"
@@ -1738,7 +1769,7 @@
   [(set_attr "type" "simd_flog2")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "smax<mode>3"
+(define_insn "*smax<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(smax:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		   (match_operand:FMSA 2 "register_operand" "f")))]
@@ -1759,7 +1790,7 @@
   [(set_attr "type" "simd_fminmax")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "smin<mode>3"
+(define_insn "*smin<mode>3"
   [(set (match_operand:FMSA 0 "register_operand" "=f")
 	(smin:FMSA (match_operand:FMSA 1 "register_operand" "f")
 		   (match_operand:FMSA 2 "register_operand" "f")))]
@@ -1827,7 +1858,7 @@
    (set_attr "cnv_mode" "<FINTCNV_2>")
    (set_attr "mode" "<MODE>")])
 
-(define_insn "fix_trunc<FMSA:mode><mode_i>2"
+(define_insn "*fix_trunc<FMSA:mode><mode_i>2"
   [(set (match_operand:<VIMODE> 0 "register_operand" "=f")
 	(fix:<VIMODE> (match_operand:FMSA 1 "register_operand" "f")))]
   "ISA_HAS_MSA"
@@ -2859,8 +2890,16 @@
 (define_expand "reduc_plus_scal_<mode>"
   [(match_operand:<UNITMODE> 0 "register_operand")
    (match_operand:MSA_NO_HADD 1 "register_operand")]
-  "ISA_HAS_MSA"
+  "ISA_HAS_MSA || (TARGET_VFPU && <MODE>mode == V4SFmode)"
 {
+  if (TARGET_VFPU)
+    {
+      if (<MODE>mode == V4SFmode)
+	emit_insn (gen_vfpu_vfad_q (operands[0],
+				    gen_lowpart (V4SFmode, operands[1])));
+      DONE;
+    }
+
   rtx tmp = gen_reg_rtx (<MODE>mode);
   mips_expand_msa_reduc (gen_add<mode>3, tmp, operands[1]);
   emit_insn (gen_vec_extract<mode><unitmode> (operands[0], tmp,

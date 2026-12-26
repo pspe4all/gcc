@@ -449,6 +449,8 @@ struct mips_cpu_info {
 #define TARGET_CPU_CPP_BUILTINS()					\
   do									\
     {									\
+      if (TARGET_VFPU)							\
+	builtin_define ("__vfpu_enabled__");				\
       builtin_assert ("machine=mips");                        		\
       builtin_assert ("cpu=mips");					\
       builtin_define ("__mips__");     					\
@@ -1613,6 +1615,10 @@ FP_ASM_SPEC "\
 /* The mapping from gcc register number to DWARF 2 CFA column number.  */
 #define DWARF_FRAME_REGNUM(REGNO) mips_dwarf_regno[REGNO]
 
+/* The unwinder knows nothing about the VFPU: a function that catches
+   exceptions saves M400 to M700 itself.  */
+#define DWARF_FRAME_REGISTERS VFPU_REG_FIRST
+
 /* The DWARF 2 CFA column which tracks the return address.  */
 #define DWARF_FRAME_RETURN_COLUMN RETURN_ADDR_REGNUM
 
@@ -1734,7 +1740,14 @@ FP_ASM_SPEC "\
    MIPS_LONG_DOUBLE_TYPE_SIZE, unless under MSA the bigggest alignment is
    BITS_PER_MSA_REG.  */
 #define BIGGEST_ALIGNMENT \
-  (ISA_HAS_MSA ? BITS_PER_MSA_REG : MIPS_LONG_DOUBLE_TYPE_SIZE)
+  (ISA_HAS_MSA || (TARGET_ALLEGREX && mips_abi == ABI_EABI)		\
+   ? BITS_PER_MSA_REG : MIPS_LONG_DOUBLE_TYPE_SIZE)
+
+/* The alignment of a bare __attribute__ ((aligned)).  On the PSP it stays
+   what it was before the VFPU, whatever the options.  */
+#define ATTRIBUTE_ALIGNED_VALUE \
+  (TARGET_ALLEGREX && mips_abi == ABI_EABI				\
+   ? MIPS_LONG_DOUBLE_TYPE_SIZE : BIGGEST_ALIGNMENT)
 
 /* All accesses must be aligned.  */
 #define STRICT_ALIGNMENT (!ISA_HAS_UNALIGNED_ACCESS)
@@ -1845,7 +1858,7 @@ FP_ASM_SPEC "\
    - 6 DSP accumulator registers (3 hi-lo pairs) for MIPS DSP ASE
    - 6 DSP control registers  */
 
-#define FIRST_PSEUDO_REGISTER 188
+#define FIRST_PSEUDO_REGISTER 317
 
 /* By default, fix the kernel registers ($26 and $27), the global
    pointer ($28) and the stack pointer ($29).  This can change
@@ -1874,7 +1887,17 @@ FP_ASM_SPEC "\
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
   1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
   /* 6 DSP accumulator registers & 6 control registers */		\
-  0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1					\
+  0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1,					\
+  /* VFPU registers, then its condition codes */			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
+  0								\
 }
 
 
@@ -1908,7 +1931,17 @@ FP_ASM_SPEC "\
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
   /* 6 DSP accumulator registers & 6 control registers */		\
-  1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0					\
+  1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,					\
+  /* VFPU registers, then its condition codes */			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
+  1								\
 }
 
 /* Internal macros to classify a register number as to whether it's a
@@ -1971,6 +2004,24 @@ FP_ASM_SPEC "\
 #define DSP_ACC_REG_LAST 181
 #define DSP_ACC_REG_NUM (DSP_ACC_REG_LAST - DSP_ACC_REG_FIRST + 1)
 
+/* The Allegrex's VFPU has 8 matrices of 4x4 single-precision registers.
+   Register 16 * M + 4 * C + R is column C, row R of matrix M, so that
+   pairs, quads and matrices in columns are made of consecutive registers.
+   Rows and transposed matrices are never allocated: they only appear as
+   operands of some instructions.  */
+#define VFPU_REG_FIRST 188
+#define VFPU_REG_LAST  315
+#define VFPU_REG_NUM   (VFPU_REG_LAST - VFPU_REG_FIRST + 1)
+
+/* Vector arguments use the 16 columns of M000 to M300.  */
+#define VFPU_ARG_FIRST VFPU_REG_FIRST
+#define VFPU_ARG_LAST  (VFPU_REG_FIRST + 63)
+#define VFPU_RETURN    VFPU_REG_FIRST
+#define VFPU_ARG_COLUMNS 16
+
+/* The called function must preserve M400 to M700.  */
+#define VFPU_SAVED_REG_FIRST (VFPU_REG_FIRST + 64)
+
 #define AT_REGNUM	(GP_REG_FIRST + 1)
 #define HI_REGNUM	(TARGET_BIG_ENDIAN ? MD_REG_FIRST : MD_REG_FIRST + 1)
 #define LO_REGNUM	(TARGET_BIG_ENDIAN ? MD_REG_FIRST + 1 : MD_REG_FIRST)
@@ -2016,6 +2067,20 @@ FP_ASM_SPEC "\
   ((unsigned int) ((int) (REGNO) - COP3_REG_FIRST) < COP3_REG_NUM)
 #define ALL_COP_REG_P(REGNO) \
   ((unsigned int) ((int) (REGNO) - COP0_REG_FIRST) < ALL_COP_REG_NUM)
+#define VFPU_REG_P(REGNO) \
+  ((unsigned int) ((int) (REGNO) - VFPU_REG_FIRST) < VFPU_REG_NUM)
+#define VFPU_CC_REG_P(REGNO) ((REGNO) == VFPU_CC_REGNUM)
+/* Test if MODE is one of the vector modes of the VFPU.  */
+#define VFPU_MODE_P(MODE) \
+  ((MODE) == V2SFmode || (MODE) == V4SFmode || (MODE) == V16SFmode \
+   || (MODE) == V2SImode || (MODE) == V4SImode || (MODE) == V16SImode)
+/* Test if the VFPU does the arithmetic of floating-point mode MODE.  */
+#define VFPU_ARITH_MODE_P(MODE) \
+  (TARGET_VFPU \
+   && ((MODE) == V2SFmode || (MODE) == V4SFmode || (MODE) == V16SFmode \
+       || ((MODE) == SFmode && TARGET_VFPU_SCALAR)))
+#define VFPU_SAVED_REG_P(REGNO) \
+  IN_RANGE (REGNO, VFPU_SAVED_REG_FIRST, VFPU_REG_LAST)
 /* Test if REGNO is one of the 6 new DSP accumulators.  */
 #define DSP_ACC_REG_P(REGNO) \
   ((unsigned int) ((int) (REGNO) - DSP_ACC_REG_FIRST) < DSP_ACC_REG_NUM)
@@ -2026,6 +2091,7 @@ FP_ASM_SPEC "\
   ((unsigned int) ((int) (REGNO) - MSA_REG_FIRST) < MSA_REG_NUM)
 
 #define FP_REG_RTX_P(X) (REG_P (X) && FP_REG_P (REGNO (X)))
+#define VFPU_REG_RTX_P(X) (REG_P (X) && VFPU_REG_P (REGNO (X)))
 #define MSA_REG_RTX_P(X) (REG_P (X) && MSA_REG_P (REGNO (X)))
 
 /* True if X is (const (unspec [(const_int 0)] UNSPEC_GP)).  This is used
@@ -2169,6 +2235,8 @@ enum reg_class
   DSP_ACC_REGS,			/* DSP accumulator registers */
   ACC_REGS,			/* Hi/Lo and DSP accumulator registers */
   FRAME_REGS,			/* $arg and $frame */
+  VFPU_REGS,			/* VFPU registers */
+  VFPU_CC_REGS,			/* VFPU condition codes */
   GR_AND_MD0_REGS,		/* union classes */
   GR_AND_MD1_REGS,
   GR_AND_MD_REGS,
@@ -2210,6 +2278,8 @@ enum reg_class
   "DSP_ACC_REGS",							\
   "ACC_REGS",								\
   "FRAME_REGS",								\
+  "VFPU_REGS",								\
+  "VFPU_CC_REGS",							\
   "GR_AND_MD0_REGS",							\
   "GR_AND_MD1_REGS",							\
   "GR_AND_MD_REGS",							\
@@ -2230,33 +2300,35 @@ enum reg_class
 
 #define REG_CLASS_CONTENTS						                                \
 {									                                \
-  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* NO_REGS */		\
-  { 0x000200fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* M16_STORE_REGS */	\
-  { 0x000300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* M16_REGS */		\
-  { 0x200300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* M16_SP_REGS */		\
-  { 0x01000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* T_REG */		\
-  { 0x010300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* M16_T_REGS */	\
-  { 0x02000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* PIC_FN_ADDR_REG */	\
-  { 0x00000008, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* V1_REG */		\
-  { 0x0303fffc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* SPILL_REGS */      	\
-  { 0xfdffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* LEA_REGS */		\
-  { 0xffffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* GR_REGS */		\
-  { 0x00000000, 0xffffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000 },	/* FP_REGS */		\
-  { 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000 },	/* MD0_REG */		\
-  { 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000 },	/* MD1_REG */		\
-  { 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x00000000 },	/* MD_REGS */		\
-  { 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff, 0x00000000, 0x00000000 },   /* COP0_REGS */		\
-  { 0x00000000, 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff, 0x00000000 },   /* COP2_REGS */		\
-  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff },   /* COP3_REGS */		\
-  { 0x00000000, 0x00000000, 0x000007f8, 0x00000000, 0x00000000, 0x00000000 },	/* ST_REGS */		\
-  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x003f0000 },	/* DSP_ACC_REGS */	\
-  { 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x003f0000 },	/* ACC_REGS */		\
-  { 0x00000000, 0x00000000, 0x00006000, 0x00000000, 0x00000000, 0x00000000 },	/* FRAME_REGS */	\
-  { 0xffffffff, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000 },	/* GR_AND_MD0_REGS */	\
-  { 0xffffffff, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000 },	/* GR_AND_MD1_REGS */	\
-  { 0xffffffff, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x00000000 },	/* GR_AND_MD_REGS */	\
-  { 0xffffffff, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x003f0000 },	/* GR_AND_ACC_REGS */	\
-  { 0xffffffff, 0xffffffff, 0xffff67ff, 0xffffffff, 0xffffffff, 0x0fffffff }	/* ALL_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* NO_REGS */		\
+  { 0x000200fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* M16_STORE_REGS */	\
+  { 0x000300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* M16_REGS */		\
+  { 0x200300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* M16_SP_REGS */		\
+  { 0x01000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* T_REG */		\
+  { 0x010300fc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* M16_T_REGS */	\
+  { 0x02000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* PIC_FN_ADDR_REG */	\
+  { 0x00000008, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* V1_REG */		\
+  { 0x0303fffc, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* SPILL_REGS */      	\
+  { 0xfdffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* LEA_REGS */		\
+  { 0xffffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* GR_REGS */		\
+  { 0x00000000, 0xffffffff, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* FP_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* MD0_REG */		\
+  { 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* MD1_REG */		\
+  { 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* MD_REGS */		\
+  { 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff, 0x00000000, 0x00000000, 0, 0, 0, 0 },   /* COP0_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff, 0x00000000, 0, 0, 0, 0 },   /* COP2_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xffff0000, 0x0000ffff, 0, 0, 0, 0 },   /* COP3_REGS */		\
+  { 0x00000000, 0x00000000, 0x000007f8, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* ST_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x003f0000, 0, 0, 0, 0 },	/* DSP_ACC_REGS */	\
+  { 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x003f0000, 0, 0, 0, 0 },	/* ACC_REGS */		\
+  { 0x00000000, 0x00000000, 0x00006000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* FRAME_REGS */	\
+  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xf0000000, 0xffffffff, 0xffffffff, 0xffffffff, 0x0fffffff },	/* VFPU_REGS */		\
+  { 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0x10000000 },	/* VFPU_CC_REGS */	\
+  { 0xffffffff, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* GR_AND_MD0_REGS */	\
+  { 0xffffffff, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* GR_AND_MD1_REGS */	\
+  { 0xffffffff, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x00000000, 0, 0, 0, 0 },	/* GR_AND_MD_REGS */	\
+  { 0xffffffff, 0x00000000, 0x00000003, 0x00000000, 0x00000000, 0x003f0000, 0, 0, 0, 0 },	/* GR_AND_ACC_REGS */	\
+  { 0xffffffff, 0xffffffff, 0xffff67ff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x1fffffff }	/* ALL_REGS */		\
 }
 
 
@@ -2324,7 +2396,17 @@ enum reg_class
   128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,	\
   144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,	\
   160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,	\
-  182,183,184,185,186,187						\
+  182,183,184,185,186,187,						\
+  /* VFPU registers; M400 to M700, which must be saved, come last.  */	\
+  188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,	\
+  204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,	\
+  220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,	\
+  236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,	\
+  252,253,254,255,256,257,258,259,260,261,262,263,264,265,266,267,	\
+  268,269,270,271,272,273,274,275,276,277,278,279,280,281,282,283,	\
+  284,285,286,287,288,289,290,291,292,293,294,295,296,297,298,299,	\
+  300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,	\
+  316									\
 }
 
 /* True if VALUE is an unsigned 6-bit number.  */
@@ -2510,7 +2592,8 @@ enum reg_class
     || (IN_RANGE((N), FP_ARG_FIRST, FP_ARG_LAST) 		\
         && (mips_abi != ABI_32 					\
             || TARGET_FLOAT32 					\
-            || ((N) % 2 == 0))))				\
+            || ((N) % 2 == 0)))					\
+    || (TARGET_VFPU && IN_RANGE ((N), VFPU_ARG_FIRST, VFPU_ARG_LAST)))	\
    && !fixed_regs[N])
 
 /* This structure has to cope with two different argument allocation
@@ -2572,6 +2655,10 @@ typedef struct mips_args {
 
   /* True if the function has a prototype.  */
   int prototype;
+
+  /* The number of VFPU columns used so far, or VFPU_ARG_COLUMNS once a
+     vector argument has been passed on the stack.  */
+  unsigned int vfpu_columns;
 } CUMULATIVE_ARGS;
 
 /* Initialize a variable CUM of type CUMULATIVE_ARGS
@@ -2836,7 +2923,49 @@ typedef struct mips_args {
   "$c3r16","$c3r17","$c3r18","$c3r19","$c3r20","$c3r21","$c3r22","$c3r23", \
   "$c3r24","$c3r25","$c3r26","$c3r27","$c3r28","$c3r29","$c3r30","$c3r31", \
   "$ac1hi","$ac1lo","$ac2hi","$ac2lo","$ac3hi","$ac3lo","$dsp_po","$dsp_sc", \
-  "$dsp_ca","$dsp_ou","$dsp_cc","$dsp_ef" }
+  "$dsp_ca","$dsp_ou","$dsp_cc","$dsp_ef",				   \
+  "S000","S001","S002","S003",  "S010","S011","S012","S013", \
+  "S020","S021","S022","S023",  "S030","S031","S032","S033", \
+  "S100","S101","S102","S103",  "S110","S111","S112","S113", \
+  "S120","S121","S122","S123",  "S130","S131","S132","S133", \
+  "S200","S201","S202","S203",  "S210","S211","S212","S213", \
+  "S220","S221","S222","S223",  "S230","S231","S232","S233", \
+  "S300","S301","S302","S303",  "S310","S311","S312","S313", \
+  "S320","S321","S322","S323",  "S330","S331","S332","S333", \
+  "S400","S401","S402","S403",  "S410","S411","S412","S413", \
+  "S420","S421","S422","S423",  "S430","S431","S432","S433", \
+  "S500","S501","S502","S503",  "S510","S511","S512","S513", \
+  "S520","S521","S522","S523",  "S530","S531","S532","S533", \
+  "S600","S601","S602","S603",  "S610","S611","S612","S613", \
+  "S620","S621","S622","S623",  "S630","S631","S632","S633", \
+  "S700","S701","S702","S703",  "S710","S711","S712","S713", \
+  "S720","S721","S722","S723",  "S730","S731","S732","S733", \
+  "$vcc" }
+
+/* Columns and matrices of the VFPU, for lists of clobbered registers.  */
+#define OVERLAPPING_REGISTER_NAMES					\
+{									\
+  { "C000", 188, 4 },	  { "C010", 192, 4 },	\
+  { "C020", 196, 4 },	  { "C030", 200, 4 },	\
+  { "C100", 204, 4 },	  { "C110", 208, 4 },	\
+  { "C120", 212, 4 },	  { "C130", 216, 4 },	\
+  { "C200", 220, 4 },	  { "C210", 224, 4 },	\
+  { "C220", 228, 4 },	  { "C230", 232, 4 },	\
+  { "C300", 236, 4 },	  { "C310", 240, 4 },	\
+  { "C320", 244, 4 },	  { "C330", 248, 4 },	\
+  { "C400", 252, 4 },	  { "C410", 256, 4 },	\
+  { "C420", 260, 4 },	  { "C430", 264, 4 },	\
+  { "C500", 268, 4 },	  { "C510", 272, 4 },	\
+  { "C520", 276, 4 },	  { "C530", 280, 4 },	\
+  { "C600", 284, 4 },	  { "C610", 288, 4 },	\
+  { "C620", 292, 4 },	  { "C630", 296, 4 },	\
+  { "C700", 300, 4 },	  { "C710", 304, 4 },	\
+  { "C720", 308, 4 },	  { "C730", 312, 4 },	\
+  { "M000", 188, 16 },	  { "M100", 204, 16 },	\
+  { "M200", 220, 16 },	  { "M300", 236, 16 },	\
+  { "M400", 252, 16 },	  { "M500", 268, 16 },	\
+  { "M600", 284, 16 },	  { "M700", 300, 16 },	\
+}
 
 /* List the "software" names for each register.  Also list the numerical
    names for $fp and $sp.  */
@@ -3309,6 +3438,10 @@ struct GTY(())  mips_frame_info {
   /* Likewise doubleword accumulator X ($acX).  */
   unsigned int acc_mask;
 
+  /* Bit X is set if the function saves VFPU column X, counting from the
+     first column of M400.  */
+  unsigned int vfpu_mask;
+
   /* The number of GPRs, FPRs, doubleword accumulators and COP0
      registers saved.  */
   unsigned int num_gp;
@@ -3329,6 +3462,7 @@ struct GTY(())  mips_frame_info {
   HOST_WIDE_INT fp_sp_offset;
   HOST_WIDE_INT acc_sp_offset;
   HOST_WIDE_INT cop0_sp_offset;
+  HOST_WIDE_INT vfpu_sp_offset;
 
   /* Similar, but the value passed to _mcount.  */
   HOST_WIDE_INT ra_fp_offset;

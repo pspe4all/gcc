@@ -1231,6 +1231,7 @@ Objective-C and Objective-C++ Dialects}.
 -mloongson-mmi  -mloongson-ext  -mloongson-ext2
 -mfpu=@var{fpu-type}
 -msmartmips  -mpaired-single  -mdmx  -mips3d  -mmt  -mllsc
+-mvfpu  -mvfpu-scalar  -mvfpu-preserved  -mvfpu-regs=m0-m@var{last}
 -mlong64  -mlong32  -msym32
 -G@var{num}  -mno-local-sdata  -mno-extern-sdata  -mno-gopt
 -membedded-data  -muninit-const-in-rodata
@@ -29241,6 +29242,35 @@ hardware floating-point support to be enabled.
 @itemx -mno-mips3d
 Use (do not use) the MIPS-3D ASE@.  @xref{MIPS-3D Built-in Functions}.
 The option @option{-mips3d} implies @option{-mpaired-single}.
+
+@opindex mvfpu
+@opindex mno-vfpu
+@item -mvfpu
+@itemx -mno-vfpu
+Use (do not use) the VFPU, the vector unit of the Allegrex, for vectors of
+8, 16 and 64 bytes whose elements are @code{float} or @code{int}
+(@pxref{Allegrex VFPU Built-in Functions}).  This changes how functions
+receive and return these vectors, and defines @code{__vfpu_enabled__}.
+It needs @option{-march=allegrex}, @option{-mabi=eabi} and
+@option{-mhard-float}.  A thread that runs this code must have the VFPU
+attribute.  The default is @option{-mno-vfpu}.
+
+@opindex mvfpu-scalar
+@item -mvfpu-scalar
+Also let the register allocator put @code{float} values in the VFPU.  This
+implies @option{-mvfpu}.  The VFPU flushes subnormal numbers to zero, so
+results can change.
+
+@opindex mvfpu-preserved
+@item -mvfpu-preserved
+Keep values in @code{M400} to @code{M700} during function calls.  The ABI
+says that functions preserve these registers, but some existing libraries
+do not.
+
+@opindex mvfpu-regs
+@item -mvfpu-regs=m0-m@var{last}
+Only use the VFPU matrices 0 to @var{last}, which is 4 to 7, for example
+@option{-mvfpu-regs=m0-m5}, and leave the others to hand-written code.
 
 @opindex mmicromips
 @opindex mno-mmicromips

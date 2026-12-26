@@ -403,7 +403,8 @@
    simd_fdiv,simd_bitins,simd_bitmov,simd_insert,simd_sld,simd_mul,simd_fcmp,
    simd_fexp2,simd_int_arith,simd_bit,simd_shift,simd_splat,simd_fill,
    simd_permute,simd_shf,simd_sat,simd_pcnt,simd_copy,simd_branch,simd_cmsa,
-   simd_fminmax,simd_logic,simd_move,simd_load,simd_store"
+   simd_fminmax,simd_logic,simd_move,simd_load,simd_store,
+   vfpu_move,vfpu_arith,vfpu_dot,vfpu_func,vfpu_div,vfpu_tfm,vfpu_mmul"
   (cond [(eq_attr "jal" "!unset") (const_string "call")
 	 (eq_attr "got" "load") (const_string "load")
 
@@ -977,13 +978,15 @@
 ;; Therefore, we only allow div.s if not working around SB-1 rev2
 ;; errata or if a slight loss of precision is OK.
 (define_mode_attr divide_condition
-  [DF (SF "!TARGET_FIX_SB1 || flag_unsafe_math_optimizations")
-   (V2SF "TARGET_SB1 && (!TARGET_FIX_SB1 || flag_unsafe_math_optimizations)")])
+  [(DF "1") (SF "(!TARGET_FIX_SB1 || flag_unsafe_math_optimizations)")
+   (V2SF "(TARGET_SB1 && (!TARGET_FIX_SB1 || flag_unsafe_math_optimizations))")
+   (V4SF "1") (V2DF "1")])
 
 ;; This attribute gives the conditions under which SQRT.fmt instructions
 ;; can be used.
 (define_mode_attr sqrt_condition
-  [(SF "!ISA_MIPS1") (DF "!ISA_MIPS1") (V2SF "TARGET_SB1")])
+  [(SF "!ISA_MIPS1") (DF "!ISA_MIPS1") (V2SF "TARGET_SB1")
+   (V4SF "1") (V2DF "1")])
 
 ;; This attribute provides the correct mnemonic for each FP condition mode.
 (define_mode_attr fpcmp [(CC "c") (CCE "c") (CCF "cmp")])
@@ -1217,6 +1220,7 @@
 (include "xlr.md")
 (include "xlp.md")
 (include "generic.md")
+(include "mips-vfpu.md")
 
 ;;
 ;;  ....................
@@ -1276,7 +1280,7 @@
 ;;  ....................
 ;;
 
-(define_insn "add<mode>3"
+(define_insn "*add<mode>3"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(plus:ANYF (match_operand:ANYF 1 "register_operand" "f")
 		   (match_operand:ANYF 2 "register_operand" "f")))]
@@ -1506,7 +1510,7 @@
 ;;  ....................
 ;;
 
-(define_insn "sub<mode>3"
+(define_insn "*sub<mode>3"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(minus:ANYF (match_operand:ANYF 1 "register_operand" "f")
 		    (match_operand:ANYF 2 "register_operand" "f")))]
@@ -1543,13 +1547,6 @@
 ;;  ....................
 ;;
 
-(define_expand "mul<mode>3"
-  [(set (match_operand:SCALARF 0 "register_operand")
-	(mult:SCALARF (match_operand:SCALARF 1 "register_operand")
-		      (match_operand:SCALARF 2 "register_operand")))]
-  ""
-  "")
-
 (define_insn "*mul<mode>3"
   [(set (match_operand:SCALARF 0 "register_operand" "=f")
 	(mult:SCALARF (match_operand:SCALARF 1 "register_operand" "f")
@@ -1573,7 +1570,7 @@
    (set_attr "mode" "<MODE>")
    (set_attr "insn_count" "2")])
 
-(define_insn "mulv2sf3"
+(define_insn "*mulv2sf3"
   [(set (match_operand:V2SF 0 "register_operand" "=f")
 	(mult:V2SF (match_operand:V2SF 1 "register_operand" "f")
 		   (match_operand:V2SF 2 "register_operand" "f")))]
@@ -2843,18 +2840,6 @@
 ;;  ....................
 ;;
 
-(define_expand "div<mode>3"
-  [(set (match_operand:ANYF 0 "register_operand")
-	(div:ANYF (match_operand:ANYF 1 "reg_or_1_operand")
-		  (match_operand:ANYF 2 "register_operand")))]
-  "<divide_condition>"
-{
-  if (const_1_operand (operands[1], <MODE>mode))
-    if (!(ISA_HAS_FP_RECIP_RSQRT (<MODE>mode)
-	  && flag_unsafe_math_optimizations))
-      operands[1] = force_reg (<MODE>mode, operands[1]);
-})
-
 ;; These patterns work around the early SB-1 rev2 core "F1" erratum:
 ;;
 ;; If an mfc1 or dmfc1 happens to access the floating point register
@@ -3110,7 +3095,7 @@
 ;; These patterns work around the early SB-1 rev2 core "F1" erratum (see
 ;; "*div[sd]f3" comment for details).
 
-(define_insn "sqrt<mode>2"
+(define_insn "*sqrt<mode>2"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(sqrt:ANYF (match_operand:ANYF 1 "register_operand" "f")))]
   "<sqrt_condition>"
@@ -3178,7 +3163,7 @@
 ;; their sign bit.  We therefore can't use that form if the signs of
 ;; NaNs matter.
 
-(define_insn "abs<mode>2"
+(define_insn "*abs<mode>2"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(abs:ANYF (match_operand:ANYF 1 "register_operand" "f")))]
   "mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)"
@@ -3287,7 +3272,7 @@
 ;; their sign bit.  We therefore can't use that form if the signs of
 ;; NaNs matter.
 
-(define_insn "neg<mode>2"
+(define_insn "*neg<mode>2"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(neg:ANYF (match_operand:ANYF 1 "register_operand" "f")))]
   "mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)"
@@ -5011,14 +4996,14 @@
 ;; in FP registers (off by default, use -mdebugh to enable).
 
 (define_insn "*mov<mode>_internal"
-  [(set (match_operand:IMOVE32 0 "nonimmediate_operand" "=d,!u,!u,d,e,!u,!ks,d,ZS,ZT,m,*f,*f,*d,*m,*d,*z,*a,*d,*B*C*D,*B*C*D,*d,*m")
-	(match_operand:IMOVE32 1 "move_operand" "d,J,Udb7,Yd,Yf,ZT,ZS,m,!ks,!kbJ,dJ,*d*J,*m,*f,*f,*z,*d,*J*d,*a,*d,*m,*B*C*D,*B*C*D"))]
+  [(set (match_operand:IMOVE32 0 "nonimmediate_operand" "=d,!u,!u,d,e,!u,!ks,d,ZS,ZT,m,*f,*f,*d,*m,*d,*z,*a,*d,*B*C*D,*B*C*D,*d,*m,*Yv")
+	(match_operand:IMOVE32 1 "move_operand" "d,J,Udb7,Yd,Yf,ZT,ZS,m,!ks,!kbJ,dJ,*d*J,*m,*f,*f,*z,*d,*J*d,*a,*d,*m,*B*C*D,*B*C*D,*Yv"))]
   "!TARGET_MIPS16
    && (register_operand (operands[0], <MODE>mode)
        || reg_or_0_operand (operands[1], <MODE>mode))"
   { return mips_output_move (operands[0], operands[1]); }
-  [(set_attr "move_type" "move,move,const,const,const,load,load,load,store,store,store,mtc,fpload,mfc,fpstore,mfc,mtc,mtlo,mflo,mtc,fpload,mfc,fpstore")
-   (set_attr "compression" "all,micromips,micromips,*,*,micromips,micromips,*,micromips,micromips,*,*,*,*,*,*,*,*,*,*,*,*,*")
+  [(set_attr "move_type" "move,move,const,const,const,load,load,load,store,store,store,mtc,fpload,mfc,fpstore,mfc,mtc,mtlo,mflo,mtc,fpload,mfc,fpstore,fmove")
+   (set_attr "compression" "all,micromips,micromips,*,*,micromips,micromips,*,micromips,micromips,*,*,*,*,*,*,*,*,*,*,*,*,*,*")
    (set_attr "mode" "SI")])
 
 (define_insn "*mov<mode>_mips16"
@@ -5470,15 +5455,6 @@
 })
 
 ;; 64-bit paired-single floating point moves
-
-(define_expand "movv2sf"
-  [(set (match_operand:V2SF 0)
-	(match_operand:V2SF 1))]
-  "TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT"
-{
-  if (mips_legitimize_move (V2SFmode, operands[0], operands[1]))
-    DONE;
-})
 
 (define_insn "*movv2sf"
   [(set (match_operand:V2SF 0 "nonimmediate_operand" "=f,f,f,m,m,*f,*d,*d,*d,*m")
@@ -6256,6 +6232,10 @@
 		      (pc)))]
   ""
 {
+  if (<MODE>mode == SFmode && TARGET_VFPU_SCALAR
+      && mips_vfpu_expand_branch (GET_CODE (operands[0]), operands[1],
+				  operands[2], operands[3]))
+    DONE;
   mips_expand_conditional_branch (operands);
   DONE;
 })
@@ -8044,7 +8024,7 @@
 ;;  Float point MIN/MAX
 ;;
 
-(define_insn "smin<mode>3"
+(define_insn "*smin<mode>3"
   [(set (match_operand:SCALARF 0 "register_operand" "=f")
 	(smin:SCALARF (match_operand:SCALARF 1 "register_operand" "f")
 		      (match_operand:SCALARF 2 "register_operand" "f")))]
@@ -8053,7 +8033,7 @@
   [(set_attr "type" "fminmax")
    (set_attr "mode" "<UNITMODE>")])
 
-(define_insn "smax<mode>3"
+(define_insn "*smax<mode>3"
   [(set (match_operand:SCALARF 0 "register_operand" "=f")
 	(smax:SCALARF (match_operand:SCALARF 1 "register_operand" "f")
 		      (match_operand:SCALARF 2 "register_operand" "f")))]

@@ -99,8 +99,8 @@
 
 ;; Expander to legitimize moves involving values of vector modes.
 (define_expand "mov<mode>"
-  [(set (match_operand:VWHB 0)
-	(match_operand:VWHB 1))]
+  [(set (match_operand:VHB 0)
+	(match_operand:VHB 1))]
   "TARGET_HARD_FLOAT && TARGET_LOONGSON_MMI"
 {
   if (mips_legitimize_move (<MODE>mode, operands[0], operands[1]))
@@ -119,7 +119,7 @@
 ;; Initialization of a vector.
 
 (define_expand "vec_init<mode><unitmode>"
-  [(set (match_operand:VWHB 0 "register_operand")
+  [(set (match_operand:VHB 0 "register_operand")
 	(match_operand 1 ""))]
   "TARGET_HARD_FLOAT && TARGET_LOONGSON_MMI"
 {

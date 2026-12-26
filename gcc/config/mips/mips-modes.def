@@ -56,3 +56,13 @@ CC_MODE (CCDSP);
 /* For floating point conditions in FP registers.  */
 CC_MODE (CCE);
 CC_MODE (CCF);
+
+/* For the VFPU: matrices, masks and the result of a scalar comparison.  */
+VECTOR_MODE (FLOAT, SF, 16);  /* V16SF */
+VECTOR_MODE (INT, SI, 16);    /* V16SI */
+VECTOR_BOOL_MODE (V2BI, 2, BI, 1);
+VECTOR_BOOL_MODE (V4BI, 4, BI, 1);
+/* One bit per lane, as in VFPU_CC.  */
+ADJUST_PRECISION (V2BI, 2);
+ADJUST_PRECISION (V4BI, 4);
+CC_MODE (CCVF);

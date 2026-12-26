@@ -223,6 +223,46 @@ extern void mips_split_msa_copy_d (rtx, rtx, rtx, rtx (*)(rtx, rtx, rtx));
 extern void mips_split_msa_insert_d (rtx, rtx, rtx, rtx);
 extern void mips_split_msa_fill_d (rtx, rtx);
 extern const char *mips_output_move (rtx, rtx);
+extern bool mips_vector_moves_p (machine_mode);
+/* How the functions of mips-vfpu.def are expanded.  Those that come before
+   VFPU_OP_RANDOM have no side effects.  */
+enum vfpu_op_kind {
+  VFPU_OP_LANES, VFPU_OP_APART, VFPU_OP_CMP, VFPU_OP_SCALE, VFPU_OP_MTRN,
+  VFPU_OP_MMUL, VFPU_OP_MMUL2, VFPU_OP_TFM, VFPU_OP_TFM2,
+  VFPU_OP_RANDOM, VFPU_OP_SEED, VFPU_OP_MFVC, VFPU_OP_MTVC
+};
+enum vfpu_op {
+#define VFPU_OP(NAME, FUNCTION_TYPE, KIND, LOW, HIGH) VFPU_OP_##NAME,
+#include "mips-vfpu.def"
+#undef VFPU_OP
+  VFPU_OP_MAX
+};
+extern bool mips_vfpu_type_p (const_tree);
+extern bool mips_vfpu_save_all_p (void);
+extern bool mips_vfpu_half_constant_p (rtx);
+extern int mips_vfpu_const_insns (rtx);
+extern void mips_vfpu_print_reg (FILE *, rtx, int);
+extern bool mips_vfpu_split_move_p (rtx, rtx);
+extern void mips_vfpu_split_move (rtx, rtx);
+extern const char *mips_vfpu_output_move (rtx, rtx);
+extern const char *mips_vfpu_output_mask_move (rtx, rtx);
+extern const char *mips_vfpu_output_parts (const char *, rtx *, int,
+					   machine_mode);
+extern const char *mips_vfpu_output_dup (rtx *);
+extern const char *mips_vfpu_output_perm (rtx, bool);
+extern const char *mips_vfpu_output_rot (int, int);
+extern const char *mips_vfpu_output_cmp (char, int);
+extern char mips_vfpu_op_size (int);
+extern const char *mips_vfpu_output_op (int, int, int);
+extern rtx mips_vfpu_expand_builtin (unsigned int, tree);
+extern void mips_vfpu_expand_vec_cmp (rtx, enum rtx_code, rtx, rtx);
+extern bool mips_vfpu_expand_branch (enum rtx_code, rtx, rtx, rtx);
+extern void mips_vfpu_expand_vector_init (rtx, rtx);
+extern void mips_vfpu_expand_lane (rtx, rtx, int, bool);
+extern void mips_vfpu_expand_misaligned_move (rtx, rtx);
+extern bool mips_vfpu_transpose_parallel_p (rtx);
+extern bool mips_vfpu_vec_perm_const (machine_mode, rtx, rtx, rtx,
+				      const class vec_perm_indices &);
 extern bool mips_cfun_has_cprestore_slot_p (void);
 extern bool mips_cprestore_address_p (rtx, bool);
 extern void mips_save_gp_to_cprestore_slot (rtx, rtx, rtx, rtx);

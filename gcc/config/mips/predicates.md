@@ -651,3 +651,13 @@
 (define_predicate "reg_or_vector_same_uimm6_operand"
   (ior (match_operand 0 "register_operand")
        (match_operand 0 "const_vector_same_uimm6_operand")))
+
+;; The lanes of a permutation of a VFPU vector.
+(define_predicate "vfpu_parallel_operand"
+  (and (match_code "parallel")
+       (match_test "XVECLEN (op, 0) <= 4")))
+
+;; The lanes that transpose a matrix.
+(define_predicate "vfpu_transpose_operand"
+  (and (match_code "parallel")
+       (match_test "mips_vfpu_transpose_parallel_p (op)")))

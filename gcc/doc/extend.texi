@@ -18571,6 +18571,7 @@ instructions, but allow the compiler to schedule those calls.
 * MIPS DSP Built-in Functions::
 * MIPS Paired-Single Support::
 * MIPS Loongson Built-in Functions::
+* Allegrex VFPU Built-in Functions::
 * MIPS SIMD Architecture (MSA) Support::
 * Other MIPS Built-in Functions::
 * MSP430 Built-in Functions::
@@ -22802,6 +22803,117 @@ else
   some_are_false ();
 @end smallexample
 @end table
+
+@node Allegrex VFPU Built-in Functions
+@subsection Allegrex VFPU Built-in Functions
+@cindex VFPU, Allegrex
+
+With @option{-mvfpu}, GCC keeps vectors in the registers of the VFPU, the
+vector unit of the Allegrex:
+
+@smallexample
+typedef float v2sf __attribute__ ((vector_size (8)));
+typedef float v4sf __attribute__ ((vector_size (16)));
+typedef float v16sf __attribute__ ((vector_size (64)));
+@end smallexample
+
+A @code{v2sf} is half a column, a @code{v4sf} a column and a @code{v16sf}
+a matrix, column after column.  The ordinary operators work element by
+element, on matrices too.  Functions whose names end in @code{_t} use the
+first three elements of a @code{v4sf}, or the first three rows and columns
+of a matrix; the other elements of their results are undefined.
+
+Every calculation of the VFPU has a function: @code{__builtin_vfpu_}, the
+name of the instruction, and its size, @code{_s}, @code{_p}, @code{_t} or
+@code{_q}.  The argument written @var{const} must be a constant.
+
+These functions work element by element, and exist for the four sizes.  With
+@code{_s}, their operands are of type @code{float} or @code{int}, with
+@code{_p} vectors of two, and with @code{_t} and @code{_q} vectors of four:
+
+@table @asis
+@item @code{vrcp}, @code{vnrcp}, @code{vrsq}, @code{vsqrt}, @code{vsin}, @code{vnsin}, @code{vcos}, @code{vasin}, @code{vexp2}, @code{vrexp2}, @code{vlog2}
+Approximations.  Angles are in quarters of a turn.
+@item @code{vsat0}, @code{vsat1}, @code{vsgn}, @code{vocp}
+@item @code{vmin}, @code{vmax}, @code{vscmp}, @code{vsge}, @code{vslt}
+Functions of two vectors.
+@item @code{vf2in}, @code{vf2iz}, @code{vf2iu}, @code{vf2id}, @code{vi2f}
+Conversions between numbers and integers, scaled by two to the power of the
+second argument, @var{const}, from 0 to 31.
+@item @code{vcst}
+The constant number @var{const}, from 1 to 19, in every element.
+@item @code{vrndi}, @code{vrndf1}, @code{vrndf2}
+Random numbers; @code{__builtin_vfpu_vrnds_s (int)} sets the seed.
+@item @code{vcmp}
+@code{__builtin_vfpu_vcmp_q (@var{const}, v4sf, v4sf)} compares two vectors
+with condition @var{const}, from 0 to 15, and returns the condition codes of
+the VFPU as an @code{int}.
+@end table
+
+These ones exist for @code{_p}, @code{_t} and @code{_q}:
+
+@smallexample
+float __builtin_vfpu_vdot_q (v4sf, v4sf);
+float __builtin_vfpu_vhdp_q (v4sf, v4sf);
+float __builtin_vfpu_vfad_q (v4sf);
+float __builtin_vfpu_vavg_q (v4sf);
+v4sf __builtin_vfpu_vscl_q (v4sf, float);
+v4sf __builtin_vfpu_vrot_q (float, const int);
+@end smallexample
+
+@code{__builtin_vfpu_vrot_q (@var{a}, @var{k})} computes the sine and the cosine
+of @var{a} quarters of a turn: lane @code{@var{k} & 3} of the result is the
+cosine and lane @code{(@var{k} >> 2) & 3} the sine, which is negated if
+@code{@var{k} & 16}.  The other lanes are zero or, if both numbers are the same,
+equal to the sine.
+
+For matrices:
+
+@smallexample
+v16sf __builtin_vfpu_vmmul_q (v16sf, v16sf, const int);
+v16sf __builtin_vfpu_vmmul_t (v16sf, v16sf, const int);
+v4sf __builtin_vfpu_vmmul_p (v4sf, v4sf, const int);
+v16sf __builtin_vfpu_vmscl_q (v16sf, float);
+v16sf __builtin_vfpu_vmscl_t (v16sf, float);
+v4sf __builtin_vfpu_vmscl_p (v4sf, float);
+v16sf __builtin_vfpu_vmtrn_q (v16sf);
+v16sf __builtin_vfpu_vmtrn_t (v16sf);
+v4sf __builtin_vfpu_vmtrn_p (v4sf);
+v4sf __builtin_vfpu_vtfm4_q (v16sf, v4sf, const int);
+v4sf __builtin_vfpu_vtfm3_t (v16sf, v4sf, const int);
+v2sf __builtin_vfpu_vtfm2_p (v4sf, v2sf, const int);
+v4sf __builtin_vfpu_vhtfm4_q (v16sf, v4sf, const int);
+v4sf __builtin_vfpu_vhtfm3_t (v16sf, v2sf, const int);
+v2sf __builtin_vfpu_vhtfm2_p (v4sf, float, const int);
+v16sf __builtin_vfpu_mset_q (v4sf, v4sf, v4sf, v4sf);
+v4sf __builtin_vfpu_mgetc_q (v16sf, const int);
+v4sf __builtin_vfpu_mgetr_q (v16sf, const int);
+v16sf __builtin_vfpu_msetc_q (v16sf, v4sf, const int);
+v16sf __builtin_vfpu_msetr_q (v16sf, v4sf, const int);
+@end smallexample
+
+The products are those of mathematics: @code{__builtin_vfpu_vtfm4_q (m, v, 0)}
+is the matrix @var{m} times the column vector @var{v}.  The last argument of
+@code{vmmul} is 0, 1 to transpose the first matrix, 2 to transpose the second,
+or 3 for both; that of @code{vtfm} and @code{vhtfm} is 1 to transpose the
+matrix.  This costs nothing.  @code{vhtfm} adds a last element to the vector,
+which is 1.  A matrix of 2x2 numbers is a @code{v4sf}, one column after the
+other; its functions use the instructions for pairs.  @code{mset}, @code{mgetc},
+@code{mgetr}, @code{msetc} and @code{msetr} make a matrix from its columns, and
+get or replace a column or a row; they are not instructions.
+
+The other functions are @code{vsbn_s}, @code{vsbz_s}, @code{vlgb_s},
+@code{vwbn_s}, @code{vcrs_t}, @code{vcrsp_t}, @code{vqmul_q}, @code{vdet_p},
+@code{vsocp_s}, @code{vsocp_p}, @code{vbfy1_p}, @code{vbfy1_q},
+@code{vbfy2_q}, @code{vsrt1_q}, @code{vsrt2_q}, @code{vsrt3_q},
+@code{vsrt4_q}, @code{vf2h_p}, @code{vf2h_q}, @code{vh2f_s}, @code{vh2f_p},
+@code{vuc2i_s}, @code{vc2i_s}, @code{vus2i_s}, @code{vus2i_p},
+@code{vs2i_s}, @code{vs2i_p}, @code{vi2uc_q}, @code{vi2c_q}, @code{vi2us_p},
+@code{vi2us_q}, @code{vi2s_p}, @code{vi2s_q}, @code{vt4444_q},
+@code{vt5551_q} and @code{vt5650_q}.  Packed integers are of type @code{int}
+or vectors of @code{int}.  @code{int __builtin_vfpu_mfvc (const int)} and
+@code{void __builtin_vfpu_mtvc (int, const int)} read and write a control
+register, from 0 to 15.
 
 @node MIPS SIMD Architecture (MSA) Support
 @subsection MIPS SIMD Architecture (MSA) Support
