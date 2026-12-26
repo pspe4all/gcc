@@ -3557,6 +3557,11 @@ compare_constant (const tree t1, const tree t2)
 
     case VECTOR_CST:
       {
+	/* The encoding of a vector doesn't depend on its length.  */
+	if (maybe_ne (TYPE_VECTOR_SUBPARTS (TREE_TYPE (t1)),
+		      TYPE_VECTOR_SUBPARTS (TREE_TYPE (t2))))
+	  return false;
+
 	if (VECTOR_CST_NPATTERNS (t1)
 	    != VECTOR_CST_NPATTERNS (t2))
 	  return false;
