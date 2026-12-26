@@ -962,7 +962,9 @@
 (define_mode_iterator VFOUT [SF V2SF V4SF SI V2SI V4SI])
 (define_mode_iterator VFIN [SF V2SF V4SF SI V2SI V4SI])
 
-;; Lane by lane: the result can be in the same register as an operand.
+;; The result can be in the registers of the operands, or in some of them: the
+;; VFPU reads all the operands before it writes, except in the instructions
+;; that it repeats for each lane.
 (define_insn "*vfpu_lanes0_<mode>"
   [(set (match_operand:VFSV 0 "register_operand" "=Yv")
 	(unspec:VFSV [(match_operand 1 "const_int_operand" "")
@@ -975,35 +977,9 @@
 }
   [(set_attr "type" "vfpu_func")])
 
-(define_insn "*vfpu_lanes1_<mode>"
-  [(set (match_operand:VFSV 0 "register_operand" "=Yv")
-	(unspec:VFSV [(match_operand:VFSV 1 "register_operand" "Yv")
-	   (match_operand 2 "const_int_operand" "")
-	   (match_operand 3 "const_int_operand" "")]
-	  UNSPEC_VFPU_LANES))]
-  "TARGET_VFPU"
-{
-  return mips_vfpu_output_op (INTVAL (operands[2]), INTVAL (operands[3]),
-			      1);
-}
-  [(set_attr "type" "vfpu_func")])
-
-(define_insn "*vfpu_lanes1_<mode>_fix"
-  [(set (match_operand:<VFSINT> 0 "register_operand" "=Yv")
-	(unspec:<VFSINT> [(match_operand:VFSV 1 "register_operand" "Yv")
-	   (match_operand 2 "const_int_operand" "")
-	   (match_operand 3 "const_int_operand" "")]
-	  UNSPEC_VFPU_LANES))]
-  "TARGET_VFPU"
-{
-  return mips_vfpu_output_op (INTVAL (operands[2]), INTVAL (operands[3]),
-			      1);
-}
-  [(set_attr "type" "vfpu_func")])
-
-(define_insn "*vfpu_lanes1_<mode>_float"
-  [(set (match_operand:VFSV 0 "register_operand" "=Yv")
-	(unspec:VFSV [(match_operand:<VFSINT> 1 "register_operand" "Yv")
+(define_insn "*vfpu_lanes1_<VFOUT:mode><VFIN:mode>"
+  [(set (match_operand:VFOUT 0 "register_operand" "=Yv")
+	(unspec:VFOUT [(match_operand:VFIN 1 "register_operand" "Yv")
 	   (match_operand 2 "const_int_operand" "")
 	   (match_operand 3 "const_int_operand" "")]
 	  UNSPEC_VFPU_LANES))]
@@ -1070,7 +1046,8 @@
 }
   [(set_attr "type" "vfpu_func")])
 
-;; The result must be apart from the operands.
+;; An instruction that is repeated, or that may be: the result must be apart from
+;; the operand.
 (define_insn "*vfpu_apart1_<VFOUT:mode><VFIN:mode>"
   [(set (match_operand:VFOUT 0 "register_operand" "=&Yv")
 	(unspec:VFOUT [(match_operand:VFIN 1 "register_operand" "Yv")
@@ -1081,20 +1058,6 @@
 {
   return mips_vfpu_output_op (INTVAL (operands[2]), INTVAL (operands[3]),
 			      1);
-}
-  [(set_attr "type" "vfpu_func")])
-
-(define_insn "*vfpu_apart2"
-  [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
-	(unspec:V4SF [(match_operand:V4SF 1 "register_operand" "Yv")
-	   (match_operand:V4SF 2 "register_operand" "Yv")
-	   (match_operand 3 "const_int_operand" "")
-	   (match_operand 4 "const_int_operand" "")]
-	  UNSPEC_VFPU_APART))]
-  "TARGET_VFPU"
-{
-  return mips_vfpu_output_op (INTVAL (operands[3]), INTVAL (operands[4]),
-			      2);
 }
   [(set_attr "type" "vfpu_func")])
 
