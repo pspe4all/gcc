@@ -3401,6 +3401,37 @@ assign_parm_setup_reg (struct assign_parm_data_all *all, tree parm,
 	 now the parm.  */
       data->stack_parm = NULL;
     }
+  else if (data->arg.pass_by_reference && ssa_default_def (cfun, parm))
+    {
+      /* The parameter is in SSA form, so its default definition can share
+	 its location with other names, which are written to.  If it is up
+	 to us to copy the object, that location must not be the object of
+	 the caller.  */
+      tree type = TREE_TYPE (parm);
+      function_arg_info orig_arg (type, data->arg.named);
+      if (reference_callee_copied (&all->args_so_far_v, orig_arg))
+	{
+	  int align = STACK_SLOT_ALIGNMENT (type, BLKmode, TYPE_ALIGN (type));
+	  rtx copy = assign_stack_local (BLKmode, int_size_in_bytes (type),
+					 align);
+	  set_mem_attributes (copy, parm, 1);
+
+	  /* This can need a call, so wait until all the parameters have
+	     been copied out of hard registers.  */
+	  push_to_sequence2 (all->first_conversion_insn,
+			     all->last_conversion_insn);
+	  emit_block_move (copy_rtx (copy), rtl,
+			   GEN_INT (int_size_in_bytes (type)),
+			   BLOCK_OP_NORMAL);
+	  all->first_conversion_insn = get_insns ();
+	  all->last_conversion_insn = get_last_insn ();
+	  end_sequence ();
+
+	  did_conversion = true;
+	  rtl = copy;
+	  data->stack_parm = NULL;
+	}
+    }
 
   set_parm_rtl (parm, rtl);
 
