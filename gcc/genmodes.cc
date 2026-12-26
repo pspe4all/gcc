@@ -1362,7 +1362,8 @@ enum machine_mode\n{");
 
   /* I can't think of a better idea, can you?  */
   printf ("#define CONST_MODE_NUNITS%s\n", adj_nunits ? "" : " const");
-  printf ("#define CONST_MODE_PRECISION%s\n", adj_nunits ? "" : " const");
+  printf ("#define CONST_MODE_PRECISION%s\n",
+	  adj_nunits || adj_precision ? "" : " const");
   printf ("#define CONST_MODE_SIZE%s\n",
 	  adj_bytesize || adj_nunits ? "" : " const");
   printf ("#define CONST_MODE_UNIT_SIZE%s\n", adj_bytesize ? "" : " const");
@@ -1372,7 +1373,8 @@ enum machine_mode\n{");
 #endif
   printf ("#define CONST_MODE_IBIT%s\n", adj_ibit ? "" : " const");
   printf ("#define CONST_MODE_FBIT%s\n", adj_fbit ? "" : " const");
-  printf ("#define CONST_MODE_MASK%s\n", adj_nunits ? "" : " const");
+  printf ("#define CONST_MODE_MASK%s\n",
+	  adj_nunits || adj_precision ? "" : " const");
   emit_max_int ();
 
   for_all_modes (c, m)
@@ -1481,7 +1483,7 @@ emit_mode_precision (void)
   struct mode_data *m;
 
   print_maybe_const_decl ("%spoly_uint16", "mode_precision",
-			  "NUM_MACHINE_MODES", adj_nunits);
+			  "NUM_MACHINE_MODES", adj_nunits || adj_precision);
 
   for_all_modes (c, m)
     if (m->precision != (unsigned int)-1)
@@ -1642,7 +1644,7 @@ emit_mode_mask (void)
   struct mode_data *m;
 
   print_maybe_const_decl ("%sunsigned HOST_WIDE_INT", "mode_mask_array",
-			  "NUM_MACHINE_MODES", adj_nunits);
+			  "NUM_MACHINE_MODES", adj_nunits || adj_precision);
   puts ("\
 #define MODE_MASK(m)                          \\\n\
   ((m) >= HOST_BITS_PER_WIDE_INT)             \\\n\
