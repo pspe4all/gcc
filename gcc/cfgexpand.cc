@@ -3492,7 +3492,7 @@ expand_asm_stmt (gasm *stmt)
 	  else
 	    for (int reg = j; reg < j + nregs; reg++)
 	      {
-		if (!asm_clobber_reg_is_valid (reg, nregs, regname))
+		if (!asm_clobber_reg_is_valid (reg, 1, regname))
 		  return;
 
 	        SET_HARD_REG_BIT (clobbered_regs, reg);
