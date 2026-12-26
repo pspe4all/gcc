@@ -17172,6 +17172,13 @@ mips_build_function_type (enum mips_function_type type)
 	gcc_unreachable ();
       }
 
+  /* A VOID argument means that there are none: a parameter of type void
+     would make C++ ask for one.  */
+  tree args = TYPE_ARG_TYPES (types[(int) type]);
+  if (TREE_VALUE (args) == void_type_node && args != void_list_node)
+    types[(int) type] = build_function_type (TREE_TYPE (types[(int) type]),
+					     void_list_node);
+
   return types[(int) type];
 }
 
