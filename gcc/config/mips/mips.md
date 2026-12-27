@@ -85,6 +85,10 @@
   ;; Integer operations that are too cumbersome to describe directly.
   UNSPEC_WSBH
   UNSPEC_DSBH
+  UNSPEC_ALLEGREX_CEIL
+  UNSPEC_ALLEGREX_FLOOR
+  UNSPEC_ALLEGREX_ROUND
+  UNSPEC_ALLEGREX_TRUNC
   UNSPEC_DSHD
 
   ;; Floating-point moves.
@@ -7794,6 +7798,173 @@
     FAIL;
 
   mips_expand_conditional_move (operands);
+  DONE;
+})
+
+;; The functions __builtin_allegrex_*: see mips.cc.
+
+(define_insn "allegrex_bitrev"
+  [(set (match_operand:SI 0 "register_operand" "=d")
+	(bitreverse:SI (match_operand:SI 1 "register_operand" "d")))]
+  "TARGET_ALLEGREX"
+  "bitrev\t%0,%1"
+  [(set_attr "type" "shift")
+   (set_attr "mode" "SI")])
+
+;; The result of a number that does not fit is that of the instruction, so
+;; this is not a "fix".
+(define_int_iterator ALLEGREX_ROUND
+  [UNSPEC_ALLEGREX_CEIL UNSPEC_ALLEGREX_FLOOR
+   UNSPEC_ALLEGREX_ROUND UNSPEC_ALLEGREX_TRUNC])
+(define_int_attr allegrex_round
+  [(UNSPEC_ALLEGREX_CEIL "ceil") (UNSPEC_ALLEGREX_FLOOR "floor")
+   (UNSPEC_ALLEGREX_ROUND "round") (UNSPEC_ALLEGREX_TRUNC "trunc")])
+
+(define_insn "allegrex_<allegrex_round>_w_s"
+  [(set (match_operand:SI 0 "register_operand" "=f")
+	(unspec:SI [(match_operand:SF 1 "register_operand" "f")]
+		   ALLEGREX_ROUND))]
+  "TARGET_ALLEGREX && TARGET_HARD_FLOAT"
+  "<allegrex_round>.w.s\t%0,%1"
+  [(set_attr "type" "fcvt")
+   (set_attr "mode" "SF")
+   (set_attr "cnv_mode" "S2I")])
+
+(define_expand "allegrex_sqrt_s"
+  [(match_operand:SF 0 "register_operand")
+   (match_operand:SF 1 "register_operand")]
+  "TARGET_ALLEGREX && TARGET_HARD_FLOAT"
+{
+  emit_insn (gen_sqrtsf2 (operands[0], operands[1]));
+  DONE;
+})
+
+(define_expand "allegrex_wsbw"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_wsbwsi2 (operands[0], operands[1]));
+  DONE;
+})
+
+(define_expand "allegrex_wsbh"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_wsbh (operands[0], operands[1]));
+  DONE;
+})
+
+(define_expand "allegrex_seb"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_extendqisi2 (operands[0],
+			      gen_lowpart (QImode, operands[1])));
+  DONE;
+})
+
+(define_expand "allegrex_seh"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_extendhisi2 (operands[0],
+			      gen_lowpart (HImode, operands[1])));
+  DONE;
+})
+
+(define_expand "allegrex_clz"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_clzsi2 (operands[0], operands[1]));
+  DONE;
+})
+
+(define_expand "allegrex_clo"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  rtx x = gen_reg_rtx (SImode);
+  emit_insn (gen_one_cmplsi2 (x, operands[1]));
+  emit_insn (gen_clzsi2 (operands[0], x));
+  DONE;
+})
+
+;; There is no ctz: 32 for zero, as clz.
+(define_expand "allegrex_ctz"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  rtx x = gen_reg_rtx (SImode);
+  emit_insn (gen_allegrex_bitrev (x, operands[1]));
+  emit_insn (gen_clzsi2 (operands[0], x));
+  DONE;
+})
+
+(define_expand "allegrex_cto"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  rtx x = gen_reg_rtx (SImode);
+  emit_insn (gen_one_cmplsi2 (x, operands[1]));
+  emit_insn (gen_allegrex_ctz (operands[0], x));
+  DONE;
+})
+
+(define_expand "allegrex_max"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")
+   (match_operand:SI 2 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_smaxsi3 (operands[0], operands[1], operands[2]));
+  DONE;
+})
+
+(define_expand "allegrex_min"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")
+   (match_operand:SI 2 "register_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_sminsi3 (operands[0], operands[1], operands[2]));
+  DONE;
+})
+
+(define_expand "allegrex_rotr"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")
+   (match_operand:SI 2 "arith_operand")]
+  "TARGET_ALLEGREX"
+{
+  emit_insn (gen_rotrsi3 (operands[0], operands[1], operands[2]));
+  DONE;
+})
+
+(define_expand "allegrex_rotl"
+  [(match_operand:SI 0 "register_operand")
+   (match_operand:SI 1 "register_operand")
+   (match_operand:SI 2 "arith_operand")]
+  "TARGET_ALLEGREX"
+{
+  rtx count;
+  if (CONST_INT_P (operands[2]))
+    count = GEN_INT (-UINTVAL (operands[2]) & 31);
+  else
+    {
+      count = gen_reg_rtx (SImode);
+      emit_insn (gen_negsi2 (count, operands[2]));
+    }
+  emit_insn (gen_rotrsi3 (operands[0], operands[1], count));
   DONE;
 })
 

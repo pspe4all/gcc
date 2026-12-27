@@ -18571,6 +18571,7 @@ instructions, but allow the compiler to schedule those calls.
 * MIPS DSP Built-in Functions::
 * MIPS Paired-Single Support::
 * MIPS Loongson Built-in Functions::
+* Allegrex Built-in Functions::
 * Allegrex VFPU Built-in Functions::
 * MIPS SIMD Architecture (MSA) Support::
 * Other MIPS Built-in Functions::
@@ -22803,6 +22804,37 @@ else
   some_are_false ();
 @end smallexample
 @end table
+
+@node Allegrex Built-in Functions
+@subsection Allegrex Built-in Functions
+
+These functions give the instructions of the same name of the Allegrex, the
+processor of the PSP:
+
+@smallexample
+int __builtin_allegrex_bitrev (int);
+int __builtin_allegrex_wsbh (int);
+int __builtin_allegrex_wsbw (int);
+int __builtin_allegrex_seb (int);
+int __builtin_allegrex_seh (int);
+int __builtin_allegrex_clz (int);
+int __builtin_allegrex_clo (int);
+int __builtin_allegrex_ctz (int);
+int __builtin_allegrex_cto (int);
+int __builtin_allegrex_max (int, int);
+int __builtin_allegrex_min (int, int);
+int __builtin_allegrex_rotl (int, int);
+int __builtin_allegrex_rotr (int, int);
+int __builtin_allegrex_ceil_w_s (float);
+int __builtin_allegrex_floor_w_s (float);
+int __builtin_allegrex_round_w_s (float);
+int __builtin_allegrex_trunc_w_s (float);
+float __builtin_allegrex_sqrt_s (float);
+@end smallexample
+
+@code{ctz}, @code{cto} and @code{rotl} have no instruction of their own and
+take two or three.  The four functions that count give 32 when there is no
+other bit.
 
 @node Allegrex VFPU Built-in Functions
 @subsection Allegrex VFPU Built-in Functions

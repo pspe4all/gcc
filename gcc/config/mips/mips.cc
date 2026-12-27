@@ -16217,6 +16217,8 @@ AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
 AVAIL_MIPS16E2_OR_NON_MIPS16 (cache, TARGET_CACHE_BUILTIN)
 AVAIL_NON_MIPS16 (msa, TARGET_MSA)
 AVAIL_NON_MIPS16 (vfpu, TARGET_VFPU)
+AVAIL_NON_MIPS16 (allegrex, TARGET_ALLEGREX)
+AVAIL_NON_MIPS16 (allegrex_float, TARGET_ALLEGREX && TARGET_HARD_FLOAT)
 AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
 
 /* Construct a mips_builtin_description from the given arguments.
@@ -16640,6 +16642,13 @@ AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
 #define VFPU_BUILTIN(INSN, FUNCTION_TYPE)				\
   { CODE_FOR_vfpu_ ## INSN, MIPS_FP_COND_f, "__builtin_vfpu_" #INSN,	\
     MIPS_BUILTIN_DIRECT, FUNCTION_TYPE, mips_builtin_avail_vfpu, true }
+
+/* Define a function __builtin_allegrex_<INSN> that maps to pattern
+   allegrex_<INSN>.  The names are those of the compiler of the PSP.  */
+#define ALLEGREX_BUILTIN(INSN, FUNCTION_TYPE, AVAIL)			\
+  { CODE_FOR_allegrex_ ## INSN, MIPS_FP_COND_f,				\
+    "__builtin_allegrex_" #INSN, MIPS_BUILTIN_DIRECT, FUNCTION_TYPE,	\
+    mips_builtin_avail_ ## AVAIL, true }
 
 static const struct mips_builtin_description mips_builtins[] = {
 #define MIPS_GET_FCSR 0
@@ -17535,6 +17544,25 @@ static const struct mips_builtin_description mips_builtins[] = {
   VFPU_BUILTIN (msetc_q, MIPS_V16SF_FTYPE_V16SF_V4SF_SI),
   VFPU_BUILTIN (msetr_q, MIPS_V16SF_FTYPE_V16SF_V4SF_SI),
   VFPU_BUILTIN (mset_q, MIPS_V16SF_FTYPE_V4SF_V4SF_V4SF_V4SF),
+
+  ALLEGREX_BUILTIN (bitrev, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (wsbh, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (wsbw, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (seb, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (seh, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (clz, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (clo, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (ctz, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (cto, MIPS_SI_FTYPE_SI, allegrex),
+  ALLEGREX_BUILTIN (max, MIPS_SI_FTYPE_SI_SI, allegrex),
+  ALLEGREX_BUILTIN (min, MIPS_SI_FTYPE_SI_SI, allegrex),
+  ALLEGREX_BUILTIN (rotl, MIPS_SI_FTYPE_SI_SI, allegrex),
+  ALLEGREX_BUILTIN (rotr, MIPS_SI_FTYPE_SI_SI, allegrex),
+  ALLEGREX_BUILTIN (ceil_w_s, MIPS_SI_FTYPE_SF, allegrex_float),
+  ALLEGREX_BUILTIN (floor_w_s, MIPS_SI_FTYPE_SF, allegrex_float),
+  ALLEGREX_BUILTIN (round_w_s, MIPS_SI_FTYPE_SF, allegrex_float),
+  ALLEGREX_BUILTIN (trunc_w_s, MIPS_SI_FTYPE_SF, allegrex_float),
+  ALLEGREX_BUILTIN (sqrt_s, MIPS_SF_FTYPE_SF, allegrex_float),
 
   /* These must be the last ones: see mips_expand_builtin.  */
 #define VFPU_OP(NAME, FUNCTION_TYPE, KIND, LOW, HIGH)			\
