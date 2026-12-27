@@ -21546,6 +21546,10 @@ mips_option_override (void)
     };
   register_pass (&insert_pass_mips_machine_reorg2);
 
+  struct register_pass_info insert_pass_mips_fields =
+    { make_pass_mips_fields (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_fields);
+
   if (TARGET_HARD_FLOAT_ABI && TARGET_MIPS5900)
     REAL_MODE_FORMAT (SFmode) = &spu_single_format;
 
