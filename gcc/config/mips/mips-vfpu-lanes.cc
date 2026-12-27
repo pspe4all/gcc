@@ -29,7 +29,11 @@ along with GCC; see the file COPYING3.  If not see
       rest are moves of lanes.
 
    3. The FPU can't change the sign of a NaN, so GCC does it with integers.
-      The VFPU can, and does it for the numbers that it has or wants.  */
+      The VFPU can, and does it for the numbers that it has or wants.
+
+   4. A comparison of a number that the VFPU has computed is made there, if the
+      result is the same.  The VFPU takes denormals for zeros, but it never
+      computes any.  */
 
 #define IN_TARGET_CODE 1
 
@@ -378,6 +382,7 @@ private:
   void apply (plan &);
   void remove_useless (rtx_insn *);
   void change_sign (rtx_insn *);
+  bool change_compare (rtx_insn *);
 
   function *m_fn;
   demand m_demand;
@@ -880,6 +885,168 @@ lanes_pass::change_sign (rtx_insn *insn)
   delete_insn (insn);
 }
 
+/* If X is always the same constant, return it.  */
+
+static rtx
+constant_of (rtx x)
+{
+  rtx_insn *def = REG_P (x) ? single_def (x) : NULL;
+  if (def)
+    x = avoid_constant_pool_reference (SET_SRC (PATTERN (def)));
+  return GET_CODE (x) == CONST_DOUBLE ? x : NULL_RTX;
+}
+
+/* Return true if the value of expression X, a number or a vector of numbers, is
+   never a denormal.  VISITED are the registers that depend on it.  */
+
+static bool
+not_denormal_p (rtx x, auto_vec<unsigned int, 16> &visited)
+{
+  if (GET_CODE (x) == CONST_DOUBLE)
+    {
+      long value;
+      REAL_VALUE_TO_TARGET_SINGLE (*CONST_DOUBLE_REAL_VALUE (x), value);
+      return (value & 0x7f800000) != 0 || (value & 0x7fffffff) == 0;
+    }
+  if (SUBREG_P (x))
+    {
+      if (GET_MODE (x) != SFmode || GET_MODE (SUBREG_REG (x)) != V4SFmode)
+	return false;
+      x = SUBREG_REG (x);
+    }
+  if (REG_P (x))
+    {
+      unsigned int regno = REGNO (x);
+      if (HARD_REGISTER_P (x) || DF_REG_DEF_COUNT (regno) == 0)
+	return false;
+      if (visited.contains (regno))
+	return true;
+      if (visited.length () >= 16)
+	return false;
+      visited.quick_push (regno);
+      for (df_ref def = DF_REG_DEF_CHAIN (regno); def;
+	   def = DF_REF_NEXT_REG (def))
+	{
+	  if (DF_REF_IS_ARTIFICIAL (def))
+	    return false;
+	  rtx pat = PATTERN (DF_REF_INSN (def));
+	  if (GET_CODE (pat) != SET || !rtx_equal_p (SET_DEST (pat), x))
+	    return false;
+	  rtx src = SET_SRC (pat);
+	  if (MEM_P (src))
+	    src = avoid_constant_pool_reference (src);
+	  if (!not_denormal_p (src, visited))
+	    return false;
+	}
+      return true;
+    }
+
+  switch (GET_CODE (x))
+    {
+    case NEG: case ABS:
+      return not_denormal_p (XEXP (x, 0), visited);
+
+    case PLUS: case MINUS: case MULT:
+      /* The FPU does compute denormals.  */
+      return GET_MODE (x) == V4SFmode;
+
+    case UNSPEC:
+      switch (XINT (x, 1))
+	{
+	case UNSPEC_VFPU_DOT: case UNSPEC_VFPU_DOT3: case UNSPEC_VFPU_HDP:
+	case UNSPEC_VFPU_FAD: case UNSPEC_VFPU_AVG: case UNSPEC_VFPU_CRSP:
+	case UNSPEC_VFPU_QMUL: case UNSPEC_VFPU_TFM4: case UNSPEC_VFPU_HTFM4:
+	case UNSPEC_VFPU_TFM3: case UNSPEC_VFPU_HTFM3: case UNSPEC_VFPU_RCP:
+	case UNSPEC_VFPU_NRCP: case UNSPEC_VFPU_RSQ: case UNSPEC_VFPU_SQRT:
+	  return true;
+	default:
+	  return false;
+	}
+
+    default:
+      return false;
+    }
+}
+
+/* Return true if the FPU computes something with X.  */
+
+static bool
+fpu_use_p (rtx x)
+{
+  if (!REG_P (x))
+    return false;
+  for (df_ref use = DF_REG_USE_CHAIN (REGNO (x)); use;
+       use = DF_REF_NEXT_REG (use))
+    {
+      if (DF_REF_IS_ARTIFICIAL (use))
+	return true;
+      rtx_insn *insn = DF_REF_INSN (use);
+      rtx set = NONDEBUG_INSN_P (insn) ? single_set (insn) : NULL_RTX;
+      if (set
+	  && (ARITHMETIC_P (SET_SRC (set)) || UNARY_P (SET_SRC (set)))
+	  && !COMPARISON_P (SET_SRC (set))
+	  && !VECTOR_MODE_P (GET_MODE (SET_SRC (set)))
+	  && GET_CODE (SET_SRC (set)) != NEG
+	  && GET_CODE (SET_SRC (set)) != ABS)
+	return true;
+    }
+  return false;
+}
+
+/* If INSN is a comparison of the FPU, which only the next instruction reads, a
+   branch, make the VFPU do it if it has the numbers and the result is the
+   same.  */
+
+bool
+lanes_pass::change_compare (rtx_insn *insn)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return false;
+  rtx cc = SET_DEST (PATTERN (insn)), test = SET_SRC (PATTERN (insn));
+  if (!REG_P (cc) || REGNO (cc) != FPSW_REGNUM || !COMPARISON_P (test)
+      || GET_MODE (XEXP (test, 0)) != SFmode)
+    return false;
+
+  rtx_insn *jump = next_nonnote_nondebug_insn (insn);
+  if (!jump || jump != BB_END (BLOCK_FOR_INSN (insn)) || !any_condjump_p (jump)
+      || bitmap_bit_p (df_get_live_out (BLOCK_FOR_INSN (insn)), FPSW_REGNUM))
+    return false;
+  rtx branch = XEXP (SET_SRC (pc_set (jump)), 0);
+  if (!rtx_equal_p (XEXP (branch, 0), cc)
+      || XEXP (branch, 1) != const0_rtx
+      || (GET_CODE (branch) != EQ && GET_CODE (branch) != NE))
+    return false;
+
+  rtx a = XEXP (test, 0), b = XEXP (test, 1);
+  rtx ca = constant_of (a), cb = constant_of (b);
+  auto_vec<unsigned int, 16> seen_a, seen_b;
+  if ((ca && cb)
+      || !not_denormal_p (ca ? ca : a, seen_a)
+      || !not_denormal_p (cb ? cb : b, seen_b)
+      || (!ca && fpu_use_p (a))
+      || (!cb && fpu_use_p (b)))
+    return false;
+
+  bool invert_p;
+  start_sequence ();
+  rtx vcc = mips_vfpu_emit_compare (GET_CODE (test), a, b,
+				    ca == CONST0_RTX (SFmode),
+				    cb == CONST0_RTX (SFmode), &invert_p);
+  rtx_insn *seq = end_sequence ();
+  if (!vcc)
+    return false;
+
+  invert_p ^= GET_CODE (branch) == EQ;
+  rtx x = gen_rtx_fmt_ee (invert_p ? EQ : NE, VOIDmode, vcc, const0_rtx);
+  if (!validate_change (jump, &XEXP (SET_SRC (pc_set (jump)), 0), x, false))
+    return false;
+  if (dump_file)
+    fprintf (dump_file, "Insn %d: the VFPU compares.\n", INSN_UID (insn));
+  emit_insn_before_setloc (seq, insn, INSN_LOCATION (insn));
+  delete_insn (insn);
+  return true;
+}
+
 void
 lanes_pass::run ()
 {
@@ -911,9 +1078,16 @@ lanes_pass::run ()
   df_analyze ();
 
   if (!TARGET_VFPU_SCALAR)
-    FOR_EACH_BB_FN (bb, m_fn)
-      FOR_BB_INSNS_SAFE (bb, insn, next)
-	change_sign (insn);
+    {
+      FOR_EACH_BB_FN (bb, m_fn)
+	FOR_BB_INSNS_SAFE (bb, insn, next)
+	  change_sign (insn);
+      df_analyze ();
+      FOR_EACH_BB_FN (bb, m_fn)
+	FOR_BB_INSNS_SAFE (bb, insn, next)
+	  if (change_compare (insn))
+	    break;
+    }
 }
 
 const pass_data pass_data_mips_vfpu_lanes =

@@ -262,6 +262,8 @@ extern const char *mips_vfpu_output_swizzle (int);
 extern rtx mips_vfpu_expand_builtin (unsigned int, tree);
 extern void mips_vfpu_expand_vec_cmp (rtx, enum rtx_code, rtx, rtx);
 extern bool mips_vfpu_expand_branch (enum rtx_code, rtx, rtx, rtx);
+extern rtx mips_vfpu_emit_compare (enum rtx_code, rtx, rtx, bool, bool,
+				   bool *);
 extern void mips_vfpu_expand_vector_init (rtx, rtx);
 extern void mips_vfpu_expand_lane (rtx, rtx, int, bool);
 extern void mips_vfpu_expand_misaligned_move (rtx, rtx);

@@ -552,7 +552,7 @@ mips_vfpu_output_rot (int n, int kind)
 
 /* The conditions of vcmp.  */
 enum { VCMP_EQ = 1, VCMP_LT, VCMP_LE, VCMP_NE = 5, VCMP_GE, VCMP_GT,
-       VCMP_EN = 9 };
+       VCMP_EZ, VCMP_EN, VCMP_NZ = 12 };
 
 /* Return the template of a vcmp of size SIZE and condition COND.  */
 
@@ -659,6 +659,28 @@ mips_vfpu_expand_branch (enum rtx_code code, rtx a, rtx b, rtx label)
   rtx test = gen_rtx_fmt_ee (invert_p ? EQ : NE, VOIDmode, cc, const0_rtx);
   emit_jump_insn (gen_condjump (test, label));
   return true;
+}
+
+/* Emit the comparison CODE of SFmode A and B, and return the register that says
+   whether it is true, or false if *INVERT_P.  A_ZERO_P and B_ZERO_P say
+   whether A and B are zero.  Return null if one vcmp isn't enough.  */
+
+rtx
+mips_vfpu_emit_compare (enum rtx_code code, rtx a, rtx b, bool a_zero_p,
+			bool b_zero_p, bool *invert_p)
+{
+  int cond = mips_vfpu_condition (code, invert_p);
+
+  if (!cond)
+    return NULL_RTX;
+  if ((a_zero_p || b_zero_p) && (code == EQ || code == NE))
+    {
+      cond = code == EQ ? VCMP_EZ : VCMP_NZ;
+      a = b = b_zero_p ? a : b;
+    }
+  rtx cc = gen_rtx_REG (CCVFmode, VFPU_CC_REGNUM);
+  mips_vfpu_emit_vcmp (cc, a, b, cond);
+  return cc;
 }
 
 /* Initialize vector TARGET from the elements in VALS.  */
