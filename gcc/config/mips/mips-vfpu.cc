@@ -872,6 +872,64 @@ mips_vfpu_output_op (int op, int imm, int inputs)
   return buffer;
 }
 
+/* Return true if the VFPU repeats the instruction of function OP for each
+   lane, so that it can write a lane before it reads the next one.  */
+
+bool
+mips_vfpu_op_repeated_p (int op)
+{
+  return ((op >= VFPU_OP_vrcp_t && op <= VFPU_OP_vrexp2_t)
+	  || op == VFPU_OP_vrot_t);
+}
+
+/* Output an instruction of mips-vfpu-rows.cc: see "Instructions that read or
+   write rows of matrices" in mips-vfpu.md for OPERANDS.  The instruction has
+   NREGS registers to read, and writes a row if SETROW_P.  */
+
+const char *
+mips_vfpu_output_rows (rtx *operands, int nregs, bool setrow_p,
+		       rtx_insn *insn)
+{
+  int icode = INTVAL (operands[nregs + 3]);
+  int rows = INTVAL (operands[nregs + 4]);
+  const struct insn_data_d *data = &insn_data[icode];
+  rtx ops[MAX_RECOG_OPERANDS];
+
+  gcc_assert (data->n_operands <= nregs + 3);
+  for (int i = 0; i < data->n_operands; i++)
+    {
+      ops[i] = operands[i];
+      if (i == 0
+	  ? setrow_p
+	  : (i <= nregs
+	     && GET_MODE (ops[i]) == V16SFmode
+	     && data->operand[i].mode == V4SFmode))
+	ops[i] = gen_rtx_UNSPEC (V4SFmode,
+				 gen_rtvec (2, ops[i],
+					    GEN_INT ((rows >> (2 * i)) & 3)),
+				 UNSPEC_VFPU_GETROW);
+    }
+  const char *templ;
+  if (data->output_format == INSN_OUTPUT_FORMAT_FUNCTION)
+    templ = data->output.function (ops, insn);
+  else
+    {
+      gcc_assert (data->output_format == INSN_OUTPUT_FORMAT_SINGLE);
+      templ = data->output.single;
+    }
+  output_asm_insn (templ, ops);
+  return "";
+}
+
+/* How many instructions the previous function outputs, when the first
+   constant is X: a permutation needs a prefix.  */
+
+int
+mips_vfpu_rows_count (rtx x)
+{
+  return GET_CODE (x) == PARALLEL ? 2 : 1;
+}
+
 /* Return matrix M, of 4x4 numbers or of 2x2 for V4SFmode, transposed.  */
 
 static rtx

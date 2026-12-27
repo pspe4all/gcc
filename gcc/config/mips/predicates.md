@@ -657,6 +657,12 @@
   (and (match_code "parallel")
        (match_test "XVECLEN (op, 0) <= 4")))
 
+;; What can go into a row of a matrix.
+(define_predicate "vfpu_row_source_operand"
+  (ior (match_operand 0 "nonimmediate_operand")
+       (and (match_code "const_vector")
+	    (match_test "op == CONST0_RTX (mode)"))))
+
 ;; The lanes that transpose a matrix.
 (define_predicate "vfpu_transpose_operand"
   (and (match_code "parallel")

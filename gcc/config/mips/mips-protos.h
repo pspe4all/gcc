@@ -254,6 +254,9 @@ extern const char *mips_vfpu_output_rot (int, int);
 extern const char *mips_vfpu_output_cmp (char, int);
 extern char mips_vfpu_op_size (int);
 extern const char *mips_vfpu_output_op (int, int, int);
+extern bool mips_vfpu_op_repeated_p (int);
+extern const char *mips_vfpu_output_rows (rtx *, int, bool, rtx_insn *);
+extern int mips_vfpu_rows_count (rtx);
 extern rtx mips_vfpu_expand_builtin (unsigned int, tree);
 extern void mips_vfpu_expand_vec_cmp (rtx, enum rtx_code, rtx, rtx);
 extern bool mips_vfpu_expand_branch (enum rtx_code, rtx, rtx, rtx);
@@ -428,6 +431,7 @@ extern mulsidi3_gen_fn mips_mulsidi3_gen_fn (enum rtx_code);
 
 extern void mips_register_frame_header_opt (void);
 extern rtl_opt_pass *make_pass_mips_fields (gcc::context *);
+extern rtl_opt_pass *make_pass_mips_vfpu_rows (gcc::context *);
 extern void mips_expand_vec_cond_expr (machine_mode, machine_mode, rtx *, bool);
 extern void mips_expand_vec_cmp_expr (rtx *);
 extern HOST_WIDE_INT mips_msa_shf_i8 (rtx *);

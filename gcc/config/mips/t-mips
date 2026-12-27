@@ -33,6 +33,10 @@ mips-fields.o: $(srcdir)/config/mips/mips-fields.cc
 	$(COMPILE) $<
 	$(POSTCOMPILE)
 
+mips-vfpu-rows.o: $(srcdir)/config/mips/mips-vfpu-rows.cc
+	$(COMPILE) $<
+	$(POSTCOMPILE)
+
 mips-vfpu.o: $(srcdir)/config/mips/mips-vfpu.cc \
   $(srcdir)/config/mips/mips-vfpu.def
 	$(COMPILE) $<

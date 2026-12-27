@@ -9711,6 +9711,12 @@ mips_print_operand (FILE *file, rtx op, int letter)
       mips_vfpu_print_reg (file, op, letter);
       return;
     }
+  if (code == UNSPEC && XINT (op, 1) == UNSPEC_VFPU_GETROW)
+    {
+      mips_vfpu_print_reg (file, XVECEXP (op, 0, 0), 'r');
+      fprintf (file, HOST_WIDE_INT_PRINT_DEC, INTVAL (XVECEXP (op, 0, 1)));
+      return;
+    }
 
   switch (letter)
     {
@@ -21549,6 +21555,10 @@ mips_option_override (void)
   struct register_pass_info insert_pass_mips_fields =
     { make_pass_mips_fields (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_fields);
+
+  struct register_pass_info insert_pass_mips_vfpu_rows =
+    { make_pass_mips_vfpu_rows (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_vfpu_rows);
 
   if (TARGET_HARD_FLOAT_ABI && TARGET_MIPS5900)
     REAL_MODE_FORMAT (SFmode) = &spu_single_format;

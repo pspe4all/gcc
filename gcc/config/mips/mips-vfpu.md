@@ -68,6 +68,9 @@
   UNSPEC_VFPU_SEED
   UNSPEC_VFPU_MFVC
   UNSPEC_VFPU_MTVC
+  UNSPEC_VFPU_MOVE
+  UNSPEC_VFPU_ROWS
+  UNSPEC_VFPU_ROWS_APART
 ])
 
 ;; ---------------------------------------------------------------------
@@ -186,6 +189,10 @@
 (define_insn_reservation "vfpu_mmul" 22
   (eq_attr "type" "vfpu_mmul")
   "alu,vfpu_mat*15")
+
+;; Whether the quads that the instruction reads and writes can be rows of
+;; matrices: "apart" if the result can't share a register with an operand.
+(define_attr "vfpu_row" "no,any,apart" (const_string "no"))
 
 ;; ---------------------------------------------------------------------
 ;; Moves
@@ -352,7 +359,8 @@
   "TARGET_VFPU"
   { return mips_vfpu_output_perm (operands[2], true); }
   [(set_attr "type" "vfpu_move")
-   (set_attr "insn_count" "2")])
+   (set_attr "insn_count" "2")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_perm2<mode>"
   [(set (match_operand:VFCOND 0 "register_operand" "=&Yv")
@@ -393,7 +401,8 @@
 			(match_operand:VFV 2 "register_operand" "Yv")))]
   "TARGET_VFPU"
   "<vfpu_insn>.<vsz>\t%0,%1,%2"
-  [(set_attr "type" "vfpu_arith")])
+  [(set_attr "type" "vfpu_arith")
+   (set_attr "vfpu_row" "any")])
 
 ;; A matrix plus, minus or times another, element by element.
 (define_insn "<vfpu_optab>v16sf3"
@@ -414,7 +423,8 @@
 		  (match_operand:VFV 2 "register_operand" "Yv")))]
   "TARGET_VFPU"
   "vscl.<vsz>\t%0,%2,%1"
-  [(set_attr "type" "vfpu_arith")])
+  [(set_attr "type" "vfpu_arith")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_scale<mode>_2"
   [(set (match_operand:VFV 0 "register_operand" "=Yv")
@@ -422,7 +432,8 @@
 		  (vec_duplicate:VFV (match_operand:SF 1 "register_operand" "Yv"))))]
   "TARGET_VFPU"
   "vscl.<vsz>\t%0,%2,%1"
-  [(set_attr "type" "vfpu_arith")])
+  [(set_attr "type" "vfpu_arith")
+   (set_attr "vfpu_row" "any")])
 
 (define_expand "<vfpu_optab><mode>2"
   [(set (match_operand:ARITHF 0 "register_operand")
@@ -456,7 +467,8 @@
 	(vfpu_sign:VFV (match_operand:VFV 1 "register_operand" "Yv")))]
   "TARGET_VFPU"
   "<vfpu_insn>.<vsz>\t%0,%1"
-  [(set_attr "type" "vfpu_move")])
+  [(set_attr "type" "vfpu_move")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "<vfpu_optab>v16sf2"
   [(set (match_operand:V16SF 0 "register_operand" "=Yv")
@@ -493,7 +505,8 @@
 			  (match_operand:VFSV 2 "register_operand" "Yv")))]
   "VFPU_ARITH_MODE_P (<MODE>mode)"
   "<vfpu_insn>.<vsz>\t%0,%1,%2"
-  [(set_attr "type" "vfpu_move")])
+  [(set_attr "type" "vfpu_move")
+   (set_attr "vfpu_row" "any")])
 
 ;; vdiv.p, vdiv.t and vdiv.q can spoil the load that follows them: vectors
 ;; are divided lane by lane.
@@ -568,7 +581,8 @@
 		     VFPU_FN))]
   "TARGET_VFPU"
   "v<vfpu_fn>.<vsz>\t%0,%1"
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "apart")])
 
 (define_insn "vfpu_vrot_<vsz>"
   [(set (match_operand:VFV 0 "register_operand" "=&Yv")
@@ -578,7 +592,8 @@
   "TARGET_VFPU"
   { return mips_vfpu_output_rot (GET_MODE_NUNITS (<MODE>mode),
 				 INTVAL (operands[2])); }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "apart")])
 
 ;; ---------------------------------------------------------------------
 ;; Conversions
@@ -594,7 +609,8 @@
 	(float:VFV (match_operand:<VFINT> 1 "register_operand" "Yv")))]
   "TARGET_VFPU"
   "vi2f.<vsz>\t%0,%1,0"
-  [(set_attr "type" "vfpu_arith")])
+  [(set_attr "type" "vfpu_arith")
+   (set_attr "vfpu_row" "any")])
 
 (define_expand "fix_trunc<mode><vfint>2"
   [(set (match_operand:<VFINT> 0 "register_operand")
@@ -606,7 +622,8 @@
 	(fix:<VFINT> (match_operand:VFV 1 "register_operand" "Yv")))]
   "TARGET_VFPU"
   "vf2iz.<vsz>\t%0,%1,0"
-  [(set_attr "type" "vfpu_arith")])
+  [(set_attr "type" "vfpu_arith")
+   (set_attr "vfpu_row" "any")])
 
 ;; ---------------------------------------------------------------------
 ;; Sums and products of vectors
@@ -619,7 +636,8 @@
 		   UNSPEC_VFPU_DOT))]
   "TARGET_VFPU"
   "vdot.<vsz>\t%0,%1,%2"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "vfpu_vdot_t"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
@@ -628,7 +646,8 @@
 		   UNSPEC_VFPU_DOT3))]
   "TARGET_VFPU"
   "vdot.t\t%0,%1,%2"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "vfpu_vhdp_q"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
@@ -637,7 +656,8 @@
 		   UNSPEC_VFPU_HDP))]
   "TARGET_VFPU"
   "vhdp.q\t%0,%1,%2"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "vfpu_vfad_<vsz>"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
@@ -645,7 +665,8 @@
 		   UNSPEC_VFPU_FAD))]
   "TARGET_VFPU"
   "vfad.<vsz>\t%0,%1"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "vfpu_vavg_<vsz>"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
@@ -653,7 +674,8 @@
 		   UNSPEC_VFPU_AVG))]
   "TARGET_VFPU"
   "vavg.<vsz>\t%0,%1"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 ;; Only when the order of the additions doesn't matter.
 (define_insn "*vfpu_fad_mult<mode>"
@@ -663,7 +685,8 @@
 		   UNSPEC_VFPU_FAD))]
   "TARGET_VFPU"
   "vdot.<vsz>\t%0,%1,%2"
-  [(set_attr "type" "vfpu_dot")])
+  [(set_attr "type" "vfpu_dot")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "vfpu_vcrsp_t"
   [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
@@ -672,7 +695,8 @@
 		     UNSPEC_VFPU_CRSP))]
   "TARGET_VFPU"
   "vcrsp.t\t%0,%1,%2"
-  [(set_attr "type" "vfpu_tfm")])
+  [(set_attr "type" "vfpu_tfm")
+   (set_attr "vfpu_row" "apart")])
 
 (define_insn "vfpu_vqmul_q"
   [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
@@ -681,7 +705,8 @@
 		     UNSPEC_VFPU_QMUL))]
   "TARGET_VFPU"
   "vqmul.q\t%0,%1,%2"
-  [(set_attr "type" "vfpu_tfm")])
+  [(set_attr "type" "vfpu_tfm")
+   (set_attr "vfpu_row" "apart")])
 
 ;; ---------------------------------------------------------------------
 ;; Comparisons
@@ -707,7 +732,8 @@
 			 UNSPEC_VFPU_CMP))]
   "TARGET_VFPU"
   { return mips_vfpu_output_cmp (*"<vsz>", INTVAL (operands[3])); }
-  [(set_attr "type" "vfpu_move")])
+  [(set_attr "type" "vfpu_move")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_cmpsf"
   [(set (match_operand:CCVF 0 "register_operand" "=Ym")
@@ -859,7 +885,8 @@
 		     VFPU_TFM))]
   "TARGET_VFPU"
   "<tfminsn>\t%0,%e1,%2"
-  [(set_attr "type" "vfpu_tfm")])
+  [(set_attr "type" "vfpu_tfm")
+   (set_attr "vfpu_row" "apart")])
 
 (define_insn "*vfpu_<tfm>_transposed"
   [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
@@ -870,7 +897,8 @@
 		     VFPU_TFM))]
   "TARGET_VFPU"
   "<tfminsn>\t%0,%1,%2"
-  [(set_attr "type" "vfpu_tfm")])
+  [(set_attr "type" "vfpu_tfm")
+   (set_attr "vfpu_row" "apart")])
 
 (define_expand "vfpu_vmscl_q"
   [(set (match_operand:V16SF 0 "register_operand")
@@ -934,23 +962,188 @@
 })
 
 (define_insn "vfpu_mgetr_q"
-  [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
-	(unspec:V4SF [(match_operand:V16SF 1 "register_operand" "Yv")
+  [(set (match_operand:V4SF 0 "nonimmediate_operand" "=Yv,m")
+	(unspec:V4SF [(match_operand:V16SF 1 "register_operand" "Yv,Yv")
 		      (match_operand:SI 2 "const_0_to_3_operand" "")]
 		     UNSPEC_VFPU_GETROW))]
   "TARGET_VFPU"
-  "vmov.q\t%0,%r1%2"
-  [(set_attr "type" "vfpu_move")])
+  "@
+   vmov.q\t%0,%r1%2
+   sv.q\t%r1%2,%0"
+  [(set_attr "move_type" "fmove,fpstore")
+   (set_attr "insn_count" "1,1")])
 
 (define_insn "vfpu_msetr_q"
-  [(set (match_operand:V16SF 0 "register_operand" "=Yv")
-	(unspec:V16SF [(match_operand:V16SF 1 "register_operand" "0")
-		       (match_operand:V4SF 2 "register_operand" "Yv")
+  [(set (match_operand:V16SF 0 "register_operand" "=Yv,Yv,Yv")
+	(unspec:V16SF [(match_operand:V16SF 1 "register_operand" "0,0,0")
+		       (match_operand:V4SF 2 "vfpu_row_source_operand"
+			"Yv,m,YG")
 		       (match_operand:SI 3 "const_0_to_3_operand" "")]
 		      UNSPEC_VFPU_SETROW))]
   "TARGET_VFPU"
-  "vmov.q\t%r0%3,%2"
-  [(set_attr "type" "vfpu_move")])
+  "@
+   vmov.q\t%r0%3,%2
+   lv.q\t%r0%3,%2
+   vzero.q\t%r0%3"
+  [(set_attr "move_type" "fmove,fpload,fmove")
+   (set_attr "insn_count" "1,1,1")])
+
+;; Instructions that read or write rows of matrices.  The allocator gives
+;; registers to whole matrices, and here an operand of mode V16SF, where the
+;; instruction wants a V4SF, stands for a row of the matrix.  Only
+;; mips-vfpu-rows.cc makes these.
+;;
+;; The operands are those of another instruction, the registers first, then two
+;; constants (0 if it has less), the code of that instruction, which gives the
+;; template, and the numbers of the rows, two bits for each operand from
+;; operand 0.
+
+;; The model of a copy.
+(define_insn "vfpu_vmov_q"
+  [(set (match_operand:V4SF 0 "register_operand" "=Yv")
+	(unspec:V4SF [(match_operand:V4SF 1 "register_operand" "Yv")]
+		     UNSPEC_VFPU_MOVE))]
+  "TARGET_VFPU"
+  "vmov.q\t%0,%1"
+  [(set_attr "type" "vfpu_move")
+   (set_attr "vfpu_row" "any")])
+
+(define_mode_iterator VFROUT [SF V4SF SI V2SI V4SI V4BI])
+(define_mode_iterator VFRIN1 [V4SF V16SF])
+(define_mode_iterator VFRIN2 [SF V4SF V16SF])
+(define_mode_iterator VFRIN [SF V4SF SI V2SF V2SI V4SI V16SF])
+(define_mode_attr vfrout [(SF "=Yv") (V4SF "=Yv") (SI "=Yv") (V2SI "=Yv")
+			  (V4SI "=Yv") (V4BI "=Ym")])
+(define_mode_attr vfrapart [(SF "=&Yv") (V4SF "=&Yv") (SI "=&Yv")
+			    (V2SI "=&Yv") (V4SI "=&Yv") (V4BI "=&Ym")])
+
+(define_insn "*vfpu_rows1_<VFROUT:mode>"
+  [(set (match_operand:VFROUT 0 "register_operand" "<VFROUT:vfrout>")
+	(unspec:VFROUT [(match_operand:V16SF 1 "register_operand" "Yv")
+			(match_operand 2 "" "")
+			(match_operand 3 "" "")
+			(match_operand 4 "const_int_operand" "")
+			(match_operand 5 "const_int_operand" "")]
+		       UNSPEC_VFPU_ROWS))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 1, false, insn); }
+  [(set_attr "type" "vfpu_arith")
+   (set (attr "insn_count")
+	(symbol_ref "mips_vfpu_rows_count (operands[2])"))])
+
+(define_insn "*vfpu_rows1_apart_<VFROUT:mode>"
+  [(set (match_operand:VFROUT 0 "register_operand" "<VFROUT:vfrapart>")
+	(unspec:VFROUT [(match_operand:V16SF 1 "register_operand" "Yv")
+			(match_operand 2 "" "")
+			(match_operand 3 "" "")
+			(match_operand 4 "const_int_operand" "")
+			(match_operand 5 "const_int_operand" "")]
+		       UNSPEC_VFPU_ROWS_APART))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 1, false, insn); }
+  [(set_attr "type" "vfpu_func")
+   (set (attr "insn_count")
+	(symbol_ref "mips_vfpu_rows_count (operands[2])"))])
+
+(define_insn "*vfpu_rows2_<VFROUT:mode>_<VFRIN2:mode><VFRIN1:mode>"
+  [(set (match_operand:VFROUT 0 "register_operand" "<VFROUT:vfrout>")
+	(unspec:VFROUT [(match_operand:VFRIN2 1 "register_operand" "Yv")
+			(match_operand:VFRIN1 2 "register_operand" "Yv")
+			(match_operand 3 "" "")
+			(match_operand 4 "" "")
+			(match_operand 5 "const_int_operand" "")
+			(match_operand 6 "const_int_operand" "")]
+		       UNSPEC_VFPU_ROWS))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 2, false, insn); }
+  [(set_attr "type" "vfpu_arith")])
+
+;; vscl.
+(define_insn "*vfpu_rows2_scale"
+  [(set (match_operand:V4SF 0 "register_operand" "=Yv")
+	(unspec:V4SF [(match_operand:V16SF 1 "register_operand" "Yv")
+		      (match_operand:SF 2 "register_operand" "Yv")
+		      (match_operand 3 "" "")
+		      (match_operand 4 "" "")
+		      (match_operand 5 "const_int_operand" "")
+		      (match_operand 6 "const_int_operand" "")]
+		     UNSPEC_VFPU_ROWS))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 2, false, insn); }
+  [(set_attr "type" "vfpu_arith")])
+
+(define_insn "*vfpu_rows2_apart_<VFRIN2:mode><VFRIN1:mode>"
+  [(set (match_operand:V4SF 0 "register_operand" "=&Yv")
+	(unspec:V4SF [(match_operand:VFRIN2 1 "register_operand" "Yv")
+		      (match_operand:VFRIN1 2 "register_operand" "Yv")
+		      (match_operand 3 "" "")
+		      (match_operand 4 "" "")
+		      (match_operand 5 "const_int_operand" "")
+		      (match_operand 6 "const_int_operand" "")]
+		     UNSPEC_VFPU_ROWS_APART))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 2, false, insn); }
+  [(set_attr "type" "vfpu_tfm")])
+
+;; The same, when the result is a row of operand 0, which keeps its other rows.
+(define_insn "*vfpu_setrows1_<mode>"
+  [(set (match_operand:V16SF 0 "register_operand" "=Yv")
+	(unspec:V16SF [(match_operand:VFRIN 1 "register_operand" "Yv")
+		       (match_operand 2 "" "")
+		       (match_operand 3 "" "")
+		       (match_operand 4 "const_int_operand" "")
+		       (match_operand 5 "const_int_operand" "")
+		       (match_operand:V16SF 6 "register_operand" "0")]
+		      UNSPEC_VFPU_ROWS))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 1, true, insn); }
+  [(set_attr "type" "vfpu_arith")
+   (set (attr "insn_count")
+	(symbol_ref "mips_vfpu_rows_count (operands[2])"))])
+
+(define_insn "*vfpu_setrows1_apart_<mode>"
+  [(set (match_operand:V16SF 0 "register_operand" "=&Yv")
+	(unspec:V16SF [(match_operand:VFRIN 1 "register_operand" "Yv")
+		       (match_operand 2 "" "")
+		       (match_operand 3 "" "")
+		       (match_operand 4 "const_int_operand" "")
+		       (match_operand 5 "const_int_operand" "")
+		       (match_operand:V16SF 6 "register_operand" "0")]
+		      UNSPEC_VFPU_ROWS_APART))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 1, true, insn); }
+  [(set_attr "type" "vfpu_func")
+   (set (attr "insn_count")
+	(symbol_ref "mips_vfpu_rows_count (operands[2])"))])
+
+(define_mode_iterator VFRIN2B [SF V4SF V16SF])
+(define_insn "*vfpu_setrows2_<VFRIN2:mode><VFRIN2B:mode>"
+  [(set (match_operand:V16SF 0 "register_operand" "=Yv")
+	(unspec:V16SF [(match_operand:VFRIN2 1 "register_operand" "Yv")
+		       (match_operand:VFRIN2B 2 "register_operand" "Yv")
+		       (match_operand 3 "" "")
+		       (match_operand 4 "" "")
+		       (match_operand 5 "const_int_operand" "")
+		       (match_operand 6 "const_int_operand" "")
+		       (match_operand:V16SF 7 "register_operand" "0")]
+		      UNSPEC_VFPU_ROWS))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 2, true, insn); }
+  [(set_attr "type" "vfpu_arith")])
+
+(define_insn "*vfpu_setrows2_apart_<VFRIN1:mode><VFRIN2:mode>"
+  [(set (match_operand:V16SF 0 "register_operand" "=&Yv")
+	(unspec:V16SF [(match_operand:VFRIN1 1 "register_operand" "Yv")
+		       (match_operand:VFRIN2 2 "register_operand" "Yv")
+		       (match_operand 3 "" "")
+		       (match_operand 4 "" "")
+		       (match_operand 5 "const_int_operand" "")
+		       (match_operand 6 "const_int_operand" "")
+		       (match_operand:V16SF 7 "register_operand" "0")]
+		      UNSPEC_VFPU_ROWS_APART))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_rows (operands, 2, true, insn); }
+  [(set_attr "type" "vfpu_tfm")])
 
 ;; ---------------------------------------------------------------------
 ;; The other instructions, for the functions of mips-vfpu.def.  The first
@@ -988,7 +1181,8 @@
   return mips_vfpu_output_op (INTVAL (operands[2]), INTVAL (operands[3]),
 			      1);
 }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_lanes2_<mode>"
   [(set (match_operand:VFSV 0 "register_operand" "=Yv")
@@ -1002,7 +1196,8 @@
   return mips_vfpu_output_op (INTVAL (operands[3]), INTVAL (operands[4]),
 			      2);
 }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_scale3"
   [(set (match_operand:V4SF 0 "register_operand" "=Yv")
@@ -1016,7 +1211,8 @@
   return mips_vfpu_output_op (INTVAL (operands[3]), INTVAL (operands[4]),
 			      2);
 }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "any")])
 
 (define_insn "*vfpu_sbn"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
@@ -1044,7 +1240,8 @@
   return mips_vfpu_output_op (INTVAL (operands[3]), INTVAL (operands[4]),
 			      2);
 }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "any")])
 
 ;; An instruction that is repeated, or that may be: the result must be apart from
 ;; the operand.
@@ -1059,7 +1256,8 @@
   return mips_vfpu_output_op (INTVAL (operands[2]), INTVAL (operands[3]),
 			      1);
 }
-  [(set_attr "type" "vfpu_func")])
+  [(set_attr "type" "vfpu_func")
+   (set_attr "vfpu_row" "apart")])
 
 ;; The generator of random numbers has a state.
 (define_insn "*vfpu_random_<mode>"
