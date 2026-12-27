@@ -1,6 +1,6 @@
 /* The built-in functions of the VFPU, the vector unit of the PSP's Allegrex
    that mips.cc doesn't map to an insn of their own.
-   Copyright (C) 2026 Free Software Foundation, Inc.
+   Copyright (C) 2026 hlide
 
 This file is part of GCC.
 

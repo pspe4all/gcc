@@ -1,5 +1,5 @@
 /* Subroutines for the VFPU, the vector unit of the PSP's Allegrex.
-   Copyright (C) 2026 Free Software Foundation, Inc.
+   Copyright (C) 2026 hlide
 
 This file is part of GCC.
 
