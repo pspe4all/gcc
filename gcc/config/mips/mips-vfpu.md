@@ -467,12 +467,22 @@
   "VFPU_ARITH_MODE_P (<MODE>mode)
    || (GET_MODE_SIZE (<MODE>mode) == 16
        ? <CODE> == NEG
-       : mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode))")
+       : mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)
+	 || (<MODE>mode == SFmode && TARGET_VFPU))"
+{
+  /* mips-vfpu-lanes.cc chooses between the VFPU and integers.  */
+  if (<MODE>mode == SFmode
+      && !VFPU_ARITH_MODE_P (SFmode)
+      && mips_abs != MIPS_IEEE_754_2008
+      && HONOR_NANS (SFmode)
+      && !(optimize && currently_expanding_to_rtl))
+    FAIL;
+})
 
 (define_insn "*<vfpu_optab>sf2_vfpu"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
 	(vfpu_sign:SF (match_operand:SF 1 "register_operand" "Yv")))]
-  "TARGET_VFPU_SCALAR
+  "TARGET_VFPU
    && !(mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (SFmode))"
   "<vfpu_insn>.s\t%0,%1"
   [(set_attr "type" "vfpu_move")])

@@ -26,7 +26,10 @@ along with GCC; see the file COPYING3.  If not see
       instruction.  This pass looks where the numbers come from.  A prefix can
       take lanes of one register in any order, change their signs and put some
       constants between them, so { a[1], -a[0], 0, a[3] } is one copy.  The
-      rest are moves of lanes.  */
+      rest are moves of lanes.
+
+   3. The FPU can't change the sign of a NaN, so GCC does it with integers.
+      The VFPU can, and does it for the numbers that it has or wants.  */
 
 #define IN_TARGET_CODE 1
 
@@ -374,6 +377,7 @@ private:
   bool find_plan (rtx_insn *, plan *);
   void apply (plan &);
   void remove_useless (rtx_insn *);
+  void change_sign (rtx_insn *);
 
   function *m_fn;
   demand m_demand;
@@ -789,6 +793,93 @@ lanes_pass::remove_useless (rtx_insn *insn)
 	remove_note (insn, note);
 }
 
+/* ---------------------------------------------------------------------
+   Numbers alone
+   --------------------------------------------------------------------- */
+
+/* Return true if the VFPU has X, a number.  */
+
+static bool
+vfpu_value_p (rtx x, int depth = 0)
+{
+  if (SUBREG_P (x))
+    return VFPU_MODE_P (GET_MODE (SUBREG_REG (x)));
+  rtx_insn *def = REG_P (x) ? single_def (x) : NULL;
+  if (!def || depth > 5)
+    return false;
+  rtx src = SET_SRC (PATTERN (def));
+  switch (GET_CODE (src))
+    {
+    case UNSPEC:
+      return true;
+    case NEG: case ABS:
+      return vfpu_value_p (XEXP (src, 0), depth + 1);
+    case SUBREG:
+      return vfpu_value_p (src, depth + 1);
+    default:
+      return false;
+    }
+}
+
+/* Return true if pseudo REG, a number, has uses, all in the VFPU.  */
+
+static bool
+vfpu_uses_p (rtx reg)
+{
+  bool found = false;
+  if (!REG_P (reg) || HARD_REGISTER_P (reg))
+    return false;
+  for (df_ref use = DF_REG_USE_CHAIN (REGNO (reg)); use;
+       use = DF_REF_NEXT_REG (use))
+    {
+      if (DF_REF_IS_ARTIFICIAL (use))
+	return false;
+      rtx_insn *insn = DF_REF_INSN (use);
+      if (DEBUG_INSN_P (insn))
+	continue;
+      rtx set = single_set (insn);
+      if (!set)
+	return false;
+      rtx dest = SET_DEST (set);
+      if (!(SUBREG_P (dest) && VFPU_MODE_P (GET_MODE (SUBREG_REG (dest))))
+	  && !(REG_P (dest) && VFPU_MODE_P (GET_MODE (dest)))
+	  && GET_CODE (SET_SRC (set)) != UNSPEC)
+	return false;
+      found = true;
+    }
+  return found;
+}
+
+/* INSN changes the sign of a number.  Do it with integers unless the VFPU is
+   the best place.  */
+
+void
+lanes_pass::change_sign (rtx_insn *insn)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return;
+  rtx src = SET_SRC (PATTERN (insn)), dest = SET_DEST (PATTERN (insn));
+  if (GET_MODE (src) != SFmode
+      || (GET_CODE (src) != NEG && GET_CODE (src) != ABS))
+    return;
+  if (vfpu_value_p (XEXP (src, 0)) || vfpu_uses_p (dest))
+    return;
+
+  start_sequence ();
+  rtx x = force_reg (SImode, gen_lowpart (SImode, XEXP (src, 0)));
+  if (GET_CODE (src) == NEG)
+    x = expand_simple_binop (SImode, XOR, x,
+			     gen_int_mode (HOST_WIDE_INT_1U << 31, SImode),
+			     NULL_RTX, 1, OPTAB_DIRECT);
+  else
+    x = expand_simple_binop (SImode, AND, x, GEN_INT (0x7fffffff), NULL_RTX, 1,
+			     OPTAB_DIRECT);
+  emit_move_insn (dest, gen_lowpart (SFmode, force_reg (SImode, x)));
+  rtx_insn *seq = end_sequence ();
+  emit_insn_before_setloc (seq, insn, INSN_LOCATION (insn));
+  delete_insn (insn);
+}
+
 void
 lanes_pass::run ()
 {
@@ -817,6 +908,12 @@ lanes_pass::run ()
 
   if (!plans.is_empty ())
     run_fast_dce ();
+  df_analyze ();
+
+  if (!TARGET_VFPU_SCALAR)
+    FOR_EACH_BB_FN (bb, m_fn)
+      FOR_BB_INSNS_SAFE (bb, insn, next)
+	change_sign (insn);
 }
 
 const pass_data pass_data_mips_vfpu_lanes =
