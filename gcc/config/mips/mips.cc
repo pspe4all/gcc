@@ -21588,6 +21588,11 @@ mips_option_override (void)
     { make_pass_mips_vfpu_lanes (g), "cse1", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_vfpu_lanes);
 
+  struct register_pass_info insert_pass_mips_vfpu_columns =
+    { make_pass_mips_vfpu_columns (g), "late_combine", 1,
+      PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_vfpu_columns);
+
   struct register_pass_info insert_pass_mips_vfpu_rows =
     { make_pass_mips_vfpu_rows (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_vfpu_rows);

@@ -33,7 +33,10 @@ along with GCC; see the file COPYING3.  If not see
 
    4. A comparison of a number that the VFPU has computed is made there, if the
       result is the same.  The VFPU takes denormals for zeros, but it never
-      computes any.  */
+      computes any.
+
+   The second pass, vfpu_columns, runs just before the register allocator.  A
+   vector that becomes the column of a matrix is computed in that column.  */
 
 #define IN_TARGET_CODE 1
 
@@ -114,6 +117,25 @@ single_def (rtx reg)
       || !rtx_equal_p (SET_DEST (PATTERN (insn)), reg))
     return NULL;
   return insn;
+}
+
+/* The debugging information can't use REG any more.  */
+
+static void
+forget_debug_uses (rtx reg)
+{
+  auto_vec<rtx_insn *, 8> insns;
+  for (df_ref use = DF_REG_USE_CHAIN (REGNO (reg)); use;
+       use = DF_REF_NEXT_REG (use))
+    if (!DF_REF_IS_ARTIFICIAL (use)
+	&& DEBUG_BIND_INSN_P (DF_REF_INSN (use))
+	&& !insns.contains (DF_REF_INSN (use)))
+      insns.safe_push (DF_REF_INSN (use));
+  for (rtx_insn *insn : insns)
+    {
+      INSN_VAR_LOCATION_LOC (insn) = gen_rtx_UNKNOWN_VAR_LOC ();
+      df_insn_rescan (insn);
+    }
 }
 
 /* ---------------------------------------------------------------------
@@ -1121,10 +1143,247 @@ public:
   }
 };
 
+/* ---------------------------------------------------------------------
+   Columns of matrices
+   --------------------------------------------------------------------- */
+
+/* Return true if INSN mentions MATRIX in its result and in its operands,
+   although they can't share registers.  */
+
+static bool
+conflict_p (rtx_insn *insn, rtx matrix)
+{
+  rtx pat = PATTERN (insn);
+  if (GET_CODE (pat) != SET
+      || !reg_mentioned_p (matrix, SET_DEST (pat))
+      || !reg_mentioned_p (matrix, SET_SRC (pat)))
+    return false;
+  if (recog_memoized (insn) < 0)
+    return true;
+  extract_insn (insn);
+  for (int i = 0; i < recog_data.n_operands; i++)
+    if (strchr (recog_data.constraints[i], '&'))
+      return true;
+  return false;
+}
+
+/* Return true if X mentions MATRIX only for other columns than COLUMN.  */
+
+static bool
+other_columns_p (const_rtx x, rtx matrix, int column)
+{
+  subrtx_iterator::array_type array;
+  FOR_EACH_SUBRTX (iter, array, x, NONCONST)
+    {
+      int first;
+      if (SUBREG_P (*iter)
+	  && vector_of (const_cast<rtx> (*iter), &first) == matrix
+	  && GET_MODE_SIZE (GET_MODE (*iter)) <= 16
+	  && first / 4 != column)
+	iter.skip_subrtxes ();
+      else if (*iter == matrix)
+	return false;
+    }
+  return true;
+}
+
+/* INSN copies a quad into a column of a matrix.  Compute the quad there.  */
+
+static bool
+use_column (rtx_insn *insn)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return false;
+  rtx dest = SET_DEST (PATTERN (insn)), quad = SET_SRC (PATTERN (insn));
+  int first;
+  rtx matrix = SUBREG_P (dest) ? vector_of (dest, &first) : NULL_RTX;
+  if (!matrix
+      || GET_MODE (matrix) != V16SFmode
+      || GET_MODE (dest) != V4SFmode
+      || !REG_P (quad)
+      || HARD_REGISTER_P (quad))
+    return false;
+
+  /* Everything about the quad must be in this block.  */
+  basic_block bb = BLOCK_FOR_INSN (insn);
+  if (bitmap_bit_p (df_get_live_in (bb), REGNO (quad))
+      || bitmap_bit_p (df_get_live_out (bb), REGNO (quad)))
+    return false;
+  for (int i = 0; i < 2; i++)
+    for (df_ref ref = i ? DF_REG_USE_CHAIN (REGNO (quad))
+			: DF_REG_DEF_CHAIN (REGNO (quad));
+	 ref; ref = DF_REF_NEXT_REG (ref))
+      if (DF_REF_IS_ARTIFICIAL (ref)
+	  || (NONDEBUG_INSN_P (DF_REF_INSN (ref)) && DF_REF_BB (ref) != bb))
+	return false;
+
+  /* Go back to the first instruction that sets the quad.  */
+  rtx_insn *start = NULL, *clobber = NULL, *i;
+  int remaining = 0;
+  for (df_ref def = DF_REG_DEF_CHAIN (REGNO (quad)); def;
+       def = DF_REF_NEXT_REG (def))
+    remaining++;
+  auto_vec<rtx_insn *> changes;
+  for (i = PREV_INSN (insn); i != PREV_INSN (BB_HEAD (bb)); i = PREV_INSN (i))
+    {
+      if (!NONDEBUG_INSN_P (i))
+	continue;
+      if (CALL_P (i))
+	return false;
+      if (reg_mentioned_p (quad, PATTERN (i)))
+	{
+	  changes.safe_push (i);
+	  if (reg_set_p (quad, i) && --remaining == 0)
+	    {
+	      if (reg_mentioned_p (matrix, PATTERN (i))
+		  && (clobber
+		      || !other_columns_p (PATTERN (i), matrix, first / 4)))
+		return false;
+	      start = i;
+	      break;
+	    }
+	}
+      if (!reg_mentioned_p (matrix, PATTERN (i)))
+	continue;
+      if (clobber)
+	return false;
+      if (GET_CODE (PATTERN (i)) == CLOBBER)
+	{
+	  if (!rtx_equal_p (XEXP (PATTERN (i), 0), matrix))
+	    return false;
+	  clobber = i;
+	  continue;
+	}
+      if (!other_columns_p (PATTERN (i), matrix, first / 4))
+	return false;
+    }
+  if (!start)
+    return false;
+
+  /* After INSN, the column must keep its value as long as the quad is used.  */
+  bool changed_p = false;
+  for (i = NEXT_INSN (insn); i != NEXT_INSN (BB_END (bb)); i = NEXT_INSN (i))
+    {
+      if (!NONDEBUG_INSN_P (i))
+	continue;
+      if (reg_mentioned_p (quad, PATTERN (i)))
+	{
+	  if (changed_p || reg_set_p (quad, i))
+	    return false;
+	  changes.safe_push (i);
+	}
+      if (reg_set_p (matrix, i))
+	{
+	  int other;
+	  if (GET_CODE (PATTERN (i)) != SET
+	      || !SUBREG_P (SET_DEST (PATTERN (i)))
+	      || vector_of (SET_DEST (PATTERN (i)), &other) != matrix
+	      || other / 4 == first / 4)
+	    changed_p = true;
+	}
+    }
+
+  for (rtx_insn *c : changes)
+    {
+      if (GET_CODE (PATTERN (c)) == CLOBBER)
+	{
+	  if (c != start)
+	    {
+	      cancel_changes (0);
+	      return false;
+	    }
+	  continue;
+	}
+      rtx x = copy_rtx (simplify_replace_rtx (PATTERN (c), quad, dest));
+      if (reg_mentioned_p (quad, x))
+	{
+	  cancel_changes (0);
+	  return false;
+	}
+      validate_change (c, &PATTERN (c), x, true);
+    }
+  if (!verify_changes (0))
+    {
+      cancel_changes (0);
+      return false;
+    }
+  for (rtx_insn *c : changes)
+    if (GET_CODE (PATTERN (c)) != CLOBBER && conflict_p (c, matrix))
+      {
+	cancel_changes (0);
+	return false;
+      }
+  confirm_change_group ();
+
+  if (dump_file)
+    fprintf (dump_file, "r%d is now column %d of r%d.\n", REGNO (quad),
+	     first / 4, REGNO (matrix));
+  for (rtx_insn *c : changes)
+    if (rtx note = find_reg_equal_equiv_note (c))
+      remove_note (c, note);
+  forget_debug_uses (quad);
+  if (clobber)
+    {
+      emit_insn_before (gen_rtx_CLOBBER (VOIDmode, matrix), start);
+      delete_insn (clobber);
+    }
+  if (GET_CODE (PATTERN (start)) == CLOBBER)
+    delete_insn (start);
+  delete_insn (insn);
+  return true;
+}
+
+const pass_data pass_data_mips_vfpu_columns =
+{
+  RTL_PASS, /* type */
+  "vfpu_columns", /* name */
+  OPTGROUP_NONE, /* optinfo_flags */
+  TV_MACH_DEP, /* tv_id */
+  0, /* properties_required */
+  0, /* properties_provided */
+  0, /* properties_destroyed */
+  0, /* todo_flags_start */
+  TODO_df_finish, /* todo_flags_finish */
+};
+
+class pass_mips_vfpu_columns : public rtl_opt_pass
+{
+public:
+  pass_mips_vfpu_columns (gcc::context *ctxt)
+    : rtl_opt_pass (pass_data_mips_vfpu_columns, ctxt)
+  {}
+
+  bool gate (function *) final override
+  {
+    return optimize > 0 && TARGET_VFPU;
+  }
+  unsigned int execute (function *) final override;
+};
+
+unsigned int
+pass_mips_vfpu_columns::execute (function *fn)
+{
+  basic_block bb;
+  df_analyze ();
+  FOR_EACH_BB_FN (bb, fn)
+    {
+      rtx_insn *insn, *next;
+      FOR_BB_INSNS_SAFE (bb, insn, next)
+	use_column (insn);
+    }
+  return 0;
+}
+
 } // anon namespace
 
 rtl_opt_pass *
 make_pass_mips_vfpu_lanes (gcc::context *ctxt)
 {
   return new pass_mips_vfpu_lanes (ctxt);
+}
+
+rtl_opt_pass *
+make_pass_mips_vfpu_columns (gcc::context *ctxt)
+{
+  return new pass_mips_vfpu_columns (ctxt);
 }
