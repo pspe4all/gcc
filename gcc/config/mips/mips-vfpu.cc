@@ -99,16 +99,18 @@ mips_vfpu_save_all_p (void)
   return false;
 }
 
+/* The constants of the source prefixes, positive and negative.  */
+static const char *const prefix_names[2][8] = {
+  { "0", "1", "2", "1/2", "3", "1/3", "1/4", "1/6" },
+  { "-0", "-1", "-2", "-1/2", "-3", "-1/3", "-1/4", "-1/6" }
+};
+
 /* If X is a constant that a source prefix can make, return its assembler
    name, otherwise return null.  */
 
 static const char *
 mips_vfpu_prefix_constant (rtx x)
 {
-  static const char *const names[2][8] = {
-    { "0", "1", "2", "1/2", "3", "1/3", "1/4", "1/6" },
-    { "", "-1", "-2", "-1/2", "-3", "-1/3", "-1/4", "-1/6" }
-  };
   static const long bits[8] = {
     0x00000000, 0x3f800000, 0x40000000, 0x3f000000,
     0x40400000, 0x3eaaaaab, 0x3e800000, 0x3e2aaaab
@@ -123,11 +125,23 @@ mips_vfpu_prefix_constant (rtx x)
   for (unsigned int i = 0; i < 8; i++)
     {
       if (value == bits[i])
-	return names[0][i];
+	return prefix_names[0][i];
       if (i != 0 && value == (bits[i] | 0x80000000))
-	return names[1][i];
+	return prefix_names[1][i];
     }
   return NULL;
+}
+
+/* If X is a constant that a source prefix can make, return its number: bits 0
+   to 2 choose the constant, bit 3 is its sign.  Otherwise return -1.  */
+
+int
+mips_vfpu_prefix_number (rtx x)
+{
+  for (int i = 0; i < 16; i++)
+    if (mips_vfpu_prefix_constant (x) == prefix_names[i >> 3][i & 7])
+      return i;
+  return -1;
 }
 
 /* Return true if X is an SFmode constant that vfim.s can load exactly.  */
@@ -489,6 +503,32 @@ mips_vfpu_output_perm (rtx parallel, bool one_p)
   return buffer;
 }
 
+/* Return the template of a copy of a quad with the prefix that CODE describes:
+   for each lane, from bit 6 * I, the number of a lane and its sign (8) and
+   absolute value (16), or 32 and the number of a constant.  */
+
+const char *
+mips_vfpu_output_swizzle (int code)
+{
+  static char buffer[80];
+  int length = snprintf (buffer, sizeof buffer, "vmov.q\t%%0,%%1");
+
+  for (int i = 0; i < 4; i++)
+    {
+      int one = (code >> (6 * i)) & 63;
+      char mark = i ? ',' : '[';
+      if (one & 32)
+	length += snprintf (buffer + length, sizeof buffer - length, "%c%s",
+			    mark, prefix_names[(one >> 3) & 1][one & 7]);
+      else
+	length += snprintf (buffer + length, sizeof buffer - length,
+			    one & 16 ? "%c%s|%c|" : "%c%s%c", mark,
+			    one & 8 ? "-" : "", lane_name[one & 3]);
+    }
+  snprintf (buffer + length, sizeof buffer - length, "]");
+  return buffer;
+}
+
 /* Return the template of a vrot whose lanes are described by KIND.  N is the
    number of lanes.  */
 
@@ -651,6 +691,16 @@ mips_vfpu_expand_vector_init (rtx target, rtx vals)
     {
       rtx x = gen_rtx_VEC_DUPLICATE (mode, force_reg (inner, first));
       emit_insn (gen_rtx_SET (target, x));
+      return;
+    }
+
+  /* mips-vfpu-lanes.cc finds how.  */
+  if (mode == V4SFmode && optimize && currently_expanding_to_rtl)
+    {
+      rtx x[4];
+      for (int i = 0; i < 4; i++)
+	x[i] = force_reg (SFmode, XVECEXP (vals, 0, i));
+      emit_insn (gen_vfpu_vector (target, x[0], x[1], x[2], x[3]));
       return;
     }
 
@@ -927,7 +977,8 @@ mips_vfpu_output_rows (rtx *operands, int nregs, bool setrow_p,
 int
 mips_vfpu_rows_count (rtx x)
 {
-  return GET_CODE (x) == PARALLEL ? 2 : 1;
+  return (GET_CODE (x) == PARALLEL
+	  || (CONST_INT_P (x) && (INTVAL (x) & (1 << 24)))) ? 2 : 1;
 }
 
 /* Return matrix M, of 4x4 numbers or of 2x2 for V4SFmode, transposed.  */

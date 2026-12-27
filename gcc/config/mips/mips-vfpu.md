@@ -69,6 +69,7 @@
   UNSPEC_VFPU_MFVC
   UNSPEC_VFPU_MTVC
   UNSPEC_VFPU_MOVE
+  UNSPEC_VFPU_SWIZZLE
   UNSPEC_VFPU_ROWS
   UNSPEC_VFPU_ROWS_APART
 ])
@@ -358,6 +359,31 @@
 	  (match_operand 2 "vfpu_parallel_operand" "")))]
   "TARGET_VFPU"
   { return mips_vfpu_output_perm (operands[2], true); }
+  [(set_attr "type" "vfpu_move")
+   (set_attr "insn_count" "2")
+   (set_attr "vfpu_row" "any")])
+
+;; A vector made of numbers.  mips-vfpu-lanes.cc replaces it, long before the
+;; register allocator.
+(define_insn "vfpu_vector"
+  [(set (match_operand:V4SF 0 "register_operand" "=Yv")
+	(vec_concat:V4SF
+	  (vec_concat:V2SF (match_operand:SF 1 "register_operand" "Yv")
+			   (match_operand:SF 2 "register_operand" "Yv"))
+	  (vec_concat:V2SF (match_operand:SF 3 "register_operand" "Yv")
+			   (match_operand:SF 4 "register_operand" "Yv"))))]
+  "TARGET_VFPU"
+  { gcc_unreachable (); })
+
+;; A copy with a prefix that changes signs or puts constants: see
+;; mips_vfpu_output_swizzle for operand 2.
+(define_insn "vfpu_swizzle"
+  [(set (match_operand:V4SF 0 "register_operand" "=Yv")
+	(unspec:V4SF [(match_operand:V4SF 1 "register_operand" "Yv")
+		      (match_operand 2 "const_int_operand" "")]
+		     UNSPEC_VFPU_SWIZZLE))]
+  "TARGET_VFPU"
+  { return mips_vfpu_output_swizzle (INTVAL (operands[2])); }
   [(set_attr "type" "vfpu_move")
    (set_attr "insn_count" "2")
    (set_attr "vfpu_row" "any")])

@@ -1,0 +1,859 @@
+/* Lanes of the VFPU's vectors: the passes that choose how to fill them.
+   Copyright (C) 2026 hlide
+
+This file is part of GCC.
+
+GCC is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3, or (at your option)
+any later version.
+
+GCC is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with GCC; see the file COPYING3.  If not see
+<http://www.gnu.org/licenses/>.  */
+
+/* The first pass, vfpu_lanes, runs early:
+
+   1. It finds which lanes of each vector have a use.  The others needn't be
+      written: the instructions on triplets don't read the fourth one.
+
+   2. The expanders leave a vector made of four numbers as a single
+      instruction.  This pass looks where the numbers come from.  A prefix can
+      take lanes of one register in any order, change their signs and put some
+      constants between them, so { a[1], -a[0], 0, a[3] } is one copy.  The
+      rest are moves of lanes.  */
+
+#define IN_TARGET_CODE 1
+
+#include "config.h"
+#include "system.h"
+#include "coretypes.h"
+#include "backend.h"
+#include "target.h"
+#include "rtl.h"
+#include "tree.h"
+#include "df.h"
+#include "dce.h"
+#include "memmodel.h"
+#include "tm_p.h"
+#include "insn-config.h"
+#include "regs.h"
+#include "optabs.h"
+#include "cfgrtl.h"
+#include "dominance.h"
+#include "emit-rtl.h"
+#include "recog.h"
+#include "insn-attr.h"
+#include "explow.h"
+#include "expr.h"
+#include "real.h"
+#include "rtl-iter.h"
+#include "tree-pass.h"
+#include "context.h"
+
+namespace {
+
+/* Return the number of lanes of MODE, if registers of that mode are quads or
+   matrices of the VFPU, otherwise 0.  */
+
+static int
+lanes_of (machine_mode mode)
+{
+  if (mode == V4SFmode || mode == V4SImode)
+    return 4;
+  if (mode == V16SFmode || mode == V16SImode)
+    return 16;
+  return 0;
+}
+
+/* If X is a pseudo with lanes, or some lanes of one, return that pseudo and
+   set *FIRST to the number of the first lane.  Otherwise return null.  */
+
+static rtx
+vector_of (rtx x, int *first)
+{
+  *first = 0;
+  if (SUBREG_P (x))
+    {
+      if (paradoxical_subreg_p (x)
+	  || GET_MODE_SIZE (GET_MODE (x)) < 4)
+	return NULL_RTX;
+      *first = SUBREG_BYTE (x) / 4;
+      x = SUBREG_REG (x);
+    }
+  if (REG_P (x) && !HARD_REGISTER_P (x) && lanes_of (GET_MODE (x)))
+    return x;
+  return NULL_RTX;
+}
+
+/* Return the single instruction that sets pseudo REG, all of it.  */
+
+static rtx_insn *
+single_def (rtx reg)
+{
+  unsigned int regno = REGNO (reg);
+  if (HARD_REGISTER_P (reg) || DF_REG_DEF_COUNT (regno) != 1)
+    return NULL;
+  df_ref def = DF_REG_DEF_CHAIN (regno);
+  if (DF_REF_IS_ARTIFICIAL (def))
+    return NULL;
+  rtx_insn *insn = DF_REF_INSN (def);
+  if (GET_CODE (PATTERN (insn)) != SET
+      || !rtx_equal_p (SET_DEST (PATTERN (insn)), reg))
+    return NULL;
+  return insn;
+}
+
+/* ---------------------------------------------------------------------
+   The lanes that have a use
+   --------------------------------------------------------------------- */
+
+class demand
+{
+public:
+  void compute (function *);
+  unsigned int of_dest (rtx) const;
+
+private:
+  void use (rtx, unsigned int);
+  void walk (rtx, unsigned int);
+  void walk_all (const_rtx);
+
+  auto_vec<unsigned short> m_lanes;
+  bool m_changed;
+};
+
+/* Return the lanes of X, which an instruction sets, that have a use.  */
+
+unsigned int
+demand::of_dest (rtx x) const
+{
+  int first;
+  rtx reg = vector_of (x, &first);
+  if (!reg || REGNO (reg) >= m_lanes.length ())
+    return 0xffff;
+  int n = GET_MODE_SIZE (GET_MODE (x)) / 4;
+  return (m_lanes[REGNO (reg)] >> first) & ((1 << n) - 1);
+}
+
+/* LANES of X are used.  */
+
+void
+demand::use (rtx x, unsigned int lanes)
+{
+  int first;
+  rtx reg = vector_of (x, &first);
+  if (!reg)
+    {
+      if (SUBREG_P (x))
+	reg = SUBREG_REG (x);
+      if (!reg || !REG_P (reg) || HARD_REGISTER_P (reg)
+	  || !lanes_of (GET_MODE (reg)))
+	return;
+      lanes = 0xffff;
+      first = 0;
+    }
+  int n = GET_MODE_SIZE (GET_MODE (x)) / 4;
+  if (n < 16)
+    lanes &= (1 << n) - 1;
+  lanes = (lanes << first) & ((1 << lanes_of (GET_MODE (reg))) - 1);
+  unsigned int regno = REGNO (reg);
+  if ((m_lanes[regno] | lanes) != m_lanes[regno])
+    {
+      m_lanes[regno] |= lanes;
+      m_changed = true;
+    }
+}
+
+/* All of X is used.  */
+
+void
+demand::walk_all (const_rtx x)
+{
+  subrtx_iterator::array_type array;
+  FOR_EACH_SUBRTX (iter, array, x, NONCONST)
+    if (REG_P (*iter))
+      use (const_cast<rtx> (*iter), 0xffff);
+}
+
+/* LANES of the value of X are used.  */
+
+void
+demand::walk (rtx x, unsigned int lanes)
+{
+  if (CONSTANT_P (x))
+    return;
+  if (REG_P (x) || (SUBREG_P (x) && REG_P (SUBREG_REG (x))))
+    {
+      use (x, lanes);
+      return;
+    }
+  if (!VECTOR_MODE_P (GET_MODE (x)) && GET_CODE (x) != UNSPEC)
+    {
+      walk_all (x);
+      return;
+    }
+
+  switch (GET_CODE (x))
+    {
+    case NEG: case ABS: case FLOAT: case FIX: case SMIN: case SMAX:
+    case PLUS: case MINUS: case MULT: case DIV:
+      for (int i = 0; i < GET_RTX_LENGTH (GET_CODE (x)); i++)
+	walk (XEXP (x, i), lanes);
+      return;
+
+    case VEC_DUPLICATE:
+      walk (XEXP (x, 0), 1);
+      return;
+
+    case VEC_CONCAT:
+      {
+	int n = GET_MODE_SIZE (GET_MODE (XEXP (x, 0))) / 4;
+	walk (XEXP (x, 0), lanes & ((1 << n) - 1));
+	walk (XEXP (x, 1), lanes >> n);
+	return;
+      }
+
+    case VEC_SELECT:
+      {
+	unsigned int from = 0;
+	for (int i = 0; i < XVECLEN (XEXP (x, 1), 0); i++)
+	  if (lanes & (1 << i))
+	    from |= 1 << INTVAL (XVECEXP (XEXP (x, 1), 0, i));
+	walk (XEXP (x, 0), from);
+	return;
+      }
+
+    case UNSPEC:
+      {
+	unsigned int each = 0xffff;
+	switch (XINT (x, 1))
+	  {
+	  case UNSPEC_VFPU_RCP: case UNSPEC_VFPU_NRCP: case UNSPEC_VFPU_RSQ:
+	  case UNSPEC_VFPU_SQRT: case UNSPEC_VFPU_SIN: case UNSPEC_VFPU_NSIN:
+	  case UNSPEC_VFPU_COS: case UNSPEC_VFPU_ASIN: case UNSPEC_VFPU_EXP2:
+	  case UNSPEC_VFPU_REXP2: case UNSPEC_VFPU_LOG2:
+	  case UNSPEC_VFPU_SAT0: case UNSPEC_VFPU_SAT1: case UNSPEC_VFPU_SGN:
+	  case UNSPEC_VFPU_OCP:
+	    each = lanes;
+	    break;
+
+	  case UNSPEC_VFPU_DOT3: case UNSPEC_VFPU_CRSP:
+	    each = 7;
+	    break;
+
+	  case UNSPEC_VFPU_HDP:
+	    walk (XVECEXP (x, 0, 0), 7);
+	    walk (XVECEXP (x, 0, 1), 15);
+	    return;
+
+	  case UNSPEC_VFPU_MMUL3:
+	    each = 0x777;
+	    break;
+
+	  case UNSPEC_VFPU_TFM3:
+	    walk (XVECEXP (x, 0, 0), 0x777);
+	    walk (XVECEXP (x, 0, 1), 7);
+	    return;
+
+	  case UNSPEC_VFPU_LANES: case UNSPEC_VFPU_APART:
+	    {
+	      int op = INTVAL (XVECEXP (x, 0, XVECLEN (x, 0) - 2));
+	      if (mips_vfpu_op_size (op) == 't' && op != VFPU_OP_vhdp_t)
+		each = 7;
+	      break;
+	    }
+
+	  default:
+	    break;
+	  }
+	for (int i = 0; i < XVECLEN (x, 0); i++)
+	  walk (XVECEXP (x, 0, i), each);
+	return;
+      }
+
+    default:
+      walk_all (x);
+      return;
+    }
+}
+
+void
+demand::compute (function *fn)
+{
+  m_lanes.safe_grow_cleared (max_reg_num ());
+  do
+    {
+      m_changed = false;
+      basic_block bb;
+      FOR_EACH_BB_REVERSE_FN (bb, fn)
+	{
+	  rtx_insn *insn;
+	  FOR_BB_INSNS_REVERSE (bb, insn)
+	    {
+	      if (!NONDEBUG_INSN_P (insn))
+		continue;
+	      rtx pat = PATTERN (insn);
+	      if (GET_CODE (pat) == CLOBBER)
+		continue;
+	      if (GET_CODE (pat) != SET)
+		{
+		  walk_all (pat);
+		  continue;
+		}
+	      rtx dest = SET_DEST (pat);
+	      if (REG_P (dest) || (SUBREG_P (dest) && REG_P (SUBREG_REG (dest))))
+		{
+		  int first;
+		  rtx reg = SUBREG_P (dest) ? SUBREG_REG (dest) : dest;
+		  /* A set of something else than whole lanes.  */
+		  if (lanes_of (GET_MODE (reg)) && !HARD_REGISTER_P (reg)
+		      && !vector_of (dest, &first))
+		    use (reg, 0xffff);
+		}
+	      else
+		walk_all (dest);
+	      walk (SET_SRC (pat), of_dest (dest));
+	    }
+	}
+    }
+  while (m_changed);
+}
+
+/* ---------------------------------------------------------------------
+   Vectors made of numbers
+   --------------------------------------------------------------------- */
+
+/* Where a number comes from: a lane of a quad, a constant or, if both are
+   null, something else.  NEG_P and ABS_P are what happens to it.  */
+struct origin
+{
+  /* The number itself, for a move into a lane.  */
+  rtx value;
+  /* The quad: a register, or a column of a matrix.  */
+  rtx base;
+  int column;
+  int lane;
+  rtx constant;
+  bool neg_p;
+  bool abs_p;
+
+  bool lane_p () const { return base && !constant; }
+  bool signs_p () const { return neg_p || abs_p; }
+};
+
+/* How to make a vector.  */
+struct plan
+{
+  rtx_insn *insn;
+  unsigned int lanes;
+  origin from[4];
+  /* The lanes that the first instruction sets: a copy of BASE, a vector of
+     constants, or nothing.  */
+  enum { NOTHING, COPY, CONSTANTS } first;
+  rtx base;
+  int column;
+  unsigned int done;
+};
+
+class lanes_pass
+{
+public:
+  lanes_pass (function *fn) : m_fn (fn) {}
+  void run ();
+
+private:
+  bool same_value_p (rtx, rtx_insn *, rtx_insn *);
+  bool trace_step (rtx *, rtx_insn **, origin *, rtx_insn *);
+  void trace (rtx, rtx_insn *, origin *);
+  bool find_plan (rtx_insn *, plan *);
+  void apply (plan &);
+  void remove_useless (rtx_insn *);
+
+  function *m_fn;
+  demand m_demand;
+};
+
+/* Return true if INSN is one that find_plan looks at.  */
+
+static bool
+assembly_p (rtx_insn *insn)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return false;
+  rtx src = SET_SRC (PATTERN (insn));
+  return (GET_MODE (src) == V4SFmode
+	  && (GET_CODE (src) == VEC_CONCAT
+	      || (GET_CODE (src) == VEC_SELECT
+		  && GET_CODE (XEXP (src, 0)) == VEC_CONCAT)));
+}
+
+/* Return true if DEF always runs before INSN.  */
+
+static bool
+always_before_p (rtx_insn *def, rtx_insn *insn)
+{
+  if (BLOCK_FOR_INSN (def) == BLOCK_FOR_INSN (insn))
+    return DF_INSN_LUID (def) < DF_INSN_LUID (insn);
+  return dominated_by_p (CDI_DOMINATORS, BLOCK_FOR_INSN (insn),
+			 BLOCK_FOR_INSN (def));
+}
+
+/* DEF sets a register that TO reads, and reads pseudo REG.  Return true if REG
+   has the same value in TO.  */
+
+bool
+lanes_pass::same_value_p (rtx reg, rtx_insn *def, rtx_insn *to)
+{
+  if (HARD_REGISTER_P (reg))
+    return false;
+  /* A single instruction may set REG after DEF, for the next iteration of a
+     loop.  */
+  df_ref only = DF_REG_DEF_CHAIN (REGNO (reg));
+  if (DF_REG_DEF_COUNT (REGNO (reg)) == 1
+      && !DF_REF_IS_ARTIFICIAL (only)
+      && always_before_p (DF_REF_INSN (only), def))
+    return true;
+  return (BLOCK_FOR_INSN (def) == BLOCK_FOR_INSN (to)
+	  && !reg_set_between_p (reg, def, to));
+}
+
+/* *X is a number that *USER reads.  Replace it with the number that it is a
+   copy of, and *USER with the instruction that makes the copy, if ROOT can read
+   that number too.  Update the signs in *O.  */
+
+bool
+lanes_pass::trace_step (rtx *x, rtx_insn **user, origin *o, rtx_insn *root)
+{
+  int lane = 0;
+  rtx reg = *x;
+  if (SUBREG_P (reg))
+    {
+      reg = vector_of (reg, &lane);
+      if (!reg || GET_MODE (reg) != V4SFmode)
+	return false;
+    }
+  if (!REG_P (reg) || HARD_REGISTER_P (reg))
+    return false;
+
+  rtx_insn *def = single_def (reg);
+  if (!def || !always_before_p (def, *user))
+    return false;
+  rtx src = SET_SRC (PATTERN (def));
+  bool neg_p = false, abs_p = false;
+  if (GET_MODE (src) != GET_MODE (reg))
+    return false;
+
+  if (GET_CODE (src) == NEG || GET_CODE (src) == ABS)
+    {
+      neg_p = GET_CODE (src) == NEG;
+      abs_p = !neg_p;
+      src = XEXP (src, 0);
+    }
+  else if (GET_MODE (reg) == V4SFmode)
+    {
+      if (GET_CODE (src) == VEC_SELECT)
+	{
+	  lane = INTVAL (XVECEXP (XEXP (src, 1), 0, lane));
+	  src = XEXP (src, 0);
+	}
+      if (GET_CODE (src) == VEC_DUPLICATE)
+	src = XEXP (src, 0);
+      else
+	while (GET_CODE (src) == VEC_CONCAT)
+	  {
+	    int n = GET_MODE_NUNITS (GET_MODE (src)) / 2;
+	    src = XEXP (src, lane >= n);
+	    lane &= n - 1;
+	  }
+    }
+
+  if (MEM_P (src))
+    src = avoid_constant_pool_reference (src);
+  if (GET_CODE (src) == CONST_VECTOR)
+    src = CONST_VECTOR_ELT (src, lane);
+  else if (GET_MODE (src) == V4SFmode)
+    src = REG_P (src) || SUBREG_P (src)
+	  ? simplify_gen_subreg (SFmode, src, V4SFmode, 4 * lane) : NULL_RTX;
+  if (!src || GET_MODE (src) != SFmode)
+    return false;
+
+  if (GET_CODE (src) != CONST_DOUBLE)
+    {
+      rtx inner = SUBREG_P (src) ? SUBREG_REG (src) : src;
+      if (!REG_P (inner) || !same_value_p (inner, def, root))
+	return false;
+    }
+
+  if (!o->abs_p)
+    {
+      o->neg_p ^= neg_p;
+      o->abs_p = abs_p;
+    }
+  *x = src;
+  *user = def;
+  return true;
+}
+
+/* Set *O to the origin of X, a number that ROOT reads.  */
+
+void
+lanes_pass::trace (rtx x, rtx_insn *root, origin *o)
+{
+  rtx_insn *user = root;
+  memset (o, 0, sizeof *o);
+  o->value = x;
+
+  origin now = *o;
+  for (int depth = 0; depth < 10; depth++)
+    {
+      int lane;
+      if (GET_CODE (x) == CONST_DOUBLE)
+	{
+	  if (now.abs_p)
+	    x = simplify_unary_operation (ABS, SFmode, x, SFmode);
+	  if (now.neg_p && x)
+	    x = simplify_unary_operation (NEG, SFmode, x, SFmode);
+	  if (x && GET_CODE (x) == CONST_DOUBLE)
+	    {
+	      now.constant = x;
+	      now.neg_p = now.abs_p = false;
+	      *o = now;
+	    }
+	  return;
+	}
+      if (rtx vector = SUBREG_P (x) ? vector_of (x, &lane) : NULL_RTX)
+	{
+	  now.base = vector;
+	  now.column = lane >> 2;
+	  now.lane = lane & 3;
+	  *o = now;
+	  if (!o->signs_p ())
+	    o->value = x;
+	}
+      if (!trace_step (&x, &user, &now, root))
+	return;
+    }
+}
+
+/* Return true if a prefix can make constant X.  */
+
+static bool
+prefix_constant_p (rtx x)
+{
+  return mips_vfpu_prefix_number (x) >= 0;
+}
+
+/* Return the number of instructions that put O into a lane.  */
+
+static int
+lane_cost (const origin &o)
+{
+  if (o.constant)
+    return mips_vfpu_half_constant_p (o.constant) ? 1 : 2;
+  return o.lane_p () && o.signs_p () ? 2 : 1;
+}
+
+/* INSN makes a vector of numbers.  Find the best way.  */
+
+bool
+lanes_pass::find_plan (rtx_insn *insn, plan *p)
+{
+  rtx src = SET_SRC (PATTERN (insn));
+  p->insn = insn;
+  p->lanes = m_demand.of_dest (SET_DEST (PATTERN (insn))) & 15;
+
+  int separate = 0, zeros = 0, constants = 0;
+  for (int i = 0; i < 4; i++)
+    {
+      rtx x = src;
+      int lane = i;
+      if (GET_CODE (x) == VEC_SELECT)
+	{
+	  lane = INTVAL (XVECEXP (XEXP (x, 1), 0, i));
+	  x = XEXP (x, 0);
+	}
+      while (GET_CODE (x) == VEC_CONCAT)
+	{
+	  int n = GET_MODE_NUNITS (GET_MODE (x)) / 2;
+	  x = XEXP (x, lane >= n);
+	  lane &= n - 1;
+	}
+      if (GET_MODE (x) == V4SFmode)
+	x = simplify_gen_subreg (SFmode, x, V4SFmode, 4 * lane);
+      if (!x)
+	return false;
+      trace (x, insn, &p->from[i]);
+      if (!(p->lanes & (1 << i)))
+	continue;
+      separate += lane_cost (p->from[i]);
+      if (rtx c = p->from[i].constant)
+	{
+	  zeros += c == CONST0_RTX (SFmode);
+	  constants += prefix_constant_p (c);
+	}
+    }
+
+  int best = separate;
+  p->first = plan::NOTHING;
+  p->done = 0;
+
+  /* A copy of a quad, with a prefix or not.  */
+  for (int i = 0; i < 4; i++)
+    if ((p->lanes & (1 << i)) && p->from[i].lane_p ())
+      {
+	unsigned int done = 0;
+	bool identity_p = true;
+	int cost = 0, found = 0;
+	for (int j = 0; j < 4; j++)
+	  {
+	    const origin &o = p->from[j];
+	    if (!(p->lanes & (1 << j)))
+	      continue;
+	    if (o.lane_p () && o.base == p->from[i].base
+		&& o.column == p->from[i].column)
+	      {
+		found++;
+		done |= 1 << j;
+	      }
+	    else if (!o.constant || !prefix_constant_p (o.constant))
+	      cost += lane_cost (o);
+	  }
+	/* Constants need a prefix, so don't add one just for a zero.  */
+	int others = 0;
+	for (int j = 0; j < 4; j++)
+	  if (done & (1 << j))
+	    identity_p &= p->from[j].lane == j && !p->from[j].signs_p ();
+	  else if ((p->lanes & (1 << j)) && p->from[j].constant
+		   && prefix_constant_p (p->from[j].constant))
+	    others++;
+	if (identity_p && others <= 1)
+	  cost += 1 + others;
+	else
+	  {
+	    cost += 2;
+	    for (int j = 0; j < 4; j++)
+	      if ((p->lanes & (1 << j)) && p->from[j].constant
+		  && prefix_constant_p (p->from[j].constant))
+		done |= 1 << j;
+	  }
+	if (cost < best || (cost == best && found >= 3))
+	  {
+	    best = cost;
+	    p->first = plan::COPY;
+	    p->base = p->from[i].base;
+	    p->column = p->from[i].column;
+	    p->done = done;
+	  }
+      }
+
+  /* A vector of constants.  */
+  if (p->first == plan::NOTHING && MAX (zeros, constants) >= 2)
+    {
+      int by_zero = zeros >= 2 ? separate - zeros + 1 : INT_MAX;
+      int by_prefix = 2;
+      for (int i = 0; i < 4; i++)
+	if ((p->lanes & (1 << i))
+	    && !(p->from[i].constant
+		 && prefix_constant_p (p->from[i].constant)))
+	  by_prefix += lane_cost (p->from[i]);
+      if (MIN (by_zero, by_prefix) < best)
+	{
+	  p->first = plan::CONSTANTS;
+	  for (int i = 0; i < 4; i++)
+	    if ((p->lanes & (1 << i))
+		&& p->from[i].constant
+		&& (by_zero <= by_prefix
+		    ? p->from[i].constant == CONST0_RTX (SFmode)
+		    : prefix_constant_p (p->from[i].constant)))
+	      p->done |= 1 << i;
+	}
+    }
+  return true;
+}
+
+/* Replace the instruction of P.  */
+
+void
+lanes_pass::apply (plan &p)
+{
+  rtx dest = SET_DEST (PATTERN (p.insn));
+  bool new_p = !REG_P (dest);
+  for (int i = 0; i < 4 && !new_p; i++)
+    new_p = (reg_overlap_mentioned_p (dest, p.from[i].value)
+	     || (p.from[i].base
+		 && reg_overlap_mentioned_p (dest, p.from[i].base)));
+  rtx x = new_p ? gen_reg_rtx (V4SFmode) : dest;
+
+  start_sequence ();
+  switch (p.first)
+    {
+    case plan::NOTHING:
+      emit_clobber (x);
+      break;
+
+    case plan::COPY:
+      {
+	rtx base = simplify_gen_subreg (V4SFmode, p.base, GET_MODE (p.base),
+					16 * p.column);
+	bool identity_p = true, prefix_p = false;
+	int code = 1 << 24;
+	rtvec lanes = rtvec_alloc (4);
+	for (int i = 0; i < 4; i++)
+	  {
+	    const origin &o = p.from[i];
+	    int lane = i, one = i;
+	    if (p.done & (1 << i))
+	      {
+		if (o.constant)
+		  {
+		    int number = mips_vfpu_prefix_number (o.constant);
+		    one = 32 | number;
+		    prefix_p = true;
+		  }
+		else
+		  {
+		    lane = o.lane;
+		    one = lane | (o.neg_p ? 8 : 0) | (o.abs_p ? 16 : 0);
+		    prefix_p |= o.signs_p ();
+		  }
+	      }
+	    identity_p &= lane == i;
+	    code |= one << (6 * i);
+	    RTVEC_ELT (lanes, i) = GEN_INT (lane);
+	  }
+	if (prefix_p)
+	  emit_insn (gen_vfpu_swizzle (x, base, GEN_INT (code)));
+	else if (identity_p)
+	  emit_move_insn (x, base);
+	else
+	  emit_insn (gen_rtx_SET (x, gen_rtx_VEC_SELECT
+				  (V4SFmode, base,
+				   gen_rtx_PARALLEL (VOIDmode, lanes))));
+	break;
+      }
+
+    case plan::CONSTANTS:
+      {
+	rtvec v = rtvec_alloc (4);
+	for (int i = 0; i < 4; i++)
+	  RTVEC_ELT (v, i) = (p.done & (1 << i) ? p.from[i].constant
+			      : CONST0_RTX (SFmode));
+	emit_move_insn (x, gen_rtx_CONST_VECTOR (V4SFmode, v));
+	break;
+      }
+    }
+  for (int i = 0; i < 4; i++)
+    if (p.lanes & ~p.done & (1 << i))
+      emit_move_insn (simplify_gen_subreg (SFmode, x, V4SFmode, 4 * i),
+		      p.from[i].constant ? p.from[i].constant
+		      : copy_rtx (p.from[i].value));
+  if (x != dest)
+    emit_move_insn (copy_rtx (dest), x);
+  rtx_insn *seq = end_sequence ();
+
+  if (dump_file)
+    fprintf (dump_file, "Insn %d: lanes %#x, first %d for %#x.\n",
+	     INSN_UID (p.insn), p.lanes, (int) p.first, p.done);
+  emit_insn_before_setloc (seq, p.insn, INSN_LOCATION (p.insn));
+  delete_insn (p.insn);
+}
+
+/* Remove INSN if it only sets lanes that have no use.  If some have none,
+   other passes mustn't think that they know their value.  */
+
+void
+lanes_pass::remove_useless (rtx_insn *insn)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return;
+  rtx dest = SET_DEST (PATTERN (insn)), src = SET_SRC (PATTERN (insn));
+  int first;
+  if (SUBREG_P (dest)
+      && vector_of (dest, &first)
+      && m_demand.of_dest (dest) == 0
+      && !side_effects_p (src)
+      && !may_trap_p (src))
+    {
+      delete_insn (insn);
+      return;
+    }
+  if (rtx reg = vector_of (dest, &first))
+    if (m_demand.of_dest (reg) != (1u << lanes_of (GET_MODE (reg))) - 1)
+      if (rtx note = find_reg_equal_equiv_note (insn))
+	remove_note (insn, note);
+}
+
+void
+lanes_pass::run ()
+{
+  basic_block bb;
+  rtx_insn *insn, *next;
+
+  df_analyze ();
+  calculate_dominance_info (CDI_DOMINATORS);
+  m_demand.compute (m_fn);
+
+  auto_vec<plan> plans;
+  FOR_EACH_BB_FN (bb, m_fn)
+    FOR_BB_INSNS (bb, insn)
+      if (assembly_p (insn))
+	{
+	  plan p;
+	  bool ok = find_plan (insn, &p);
+	  gcc_assert (ok);
+	  plans.safe_push (p);
+	}
+  for (plan &p : plans)
+    apply (p);
+  FOR_EACH_BB_FN (bb, m_fn)
+    FOR_BB_INSNS_SAFE (bb, insn, next)
+      remove_useless (insn);
+
+  if (!plans.is_empty ())
+    run_fast_dce ();
+}
+
+const pass_data pass_data_mips_vfpu_lanes =
+{
+  RTL_PASS, /* type */
+  "vfpu_lanes", /* name */
+  OPTGROUP_NONE, /* optinfo_flags */
+  TV_MACH_DEP, /* tv_id */
+  0, /* properties_required */
+  0, /* properties_provided */
+  0, /* properties_destroyed */
+  0, /* todo_flags_start */
+  TODO_df_finish, /* todo_flags_finish */
+};
+
+class pass_mips_vfpu_lanes : public rtl_opt_pass
+{
+public:
+  pass_mips_vfpu_lanes (gcc::context *ctxt)
+    : rtl_opt_pass (pass_data_mips_vfpu_lanes, ctxt)
+  {}
+
+  bool gate (function *) final override
+  {
+    return optimize > 0 && TARGET_VFPU;
+  }
+  unsigned int execute (function *fn) final override
+  {
+    lanes_pass (fn).run ();
+    return 0;
+  }
+};
+
+} // anon namespace
+
+rtl_opt_pass *
+make_pass_mips_vfpu_lanes (gcc::context *ctxt)
+{
+  return new pass_mips_vfpu_lanes (ctxt);
+}
