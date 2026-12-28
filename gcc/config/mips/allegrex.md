@@ -188,14 +188,25 @@
        (eq_attr "type" "fsqrt"))
   "alu+allegrex_fdiv,allegrex_fdiv*28")
 
-(define_insn_reservation "allegrex_xfer" 3
+(define_insn_reservation "allegrex_mfc" 3
   (and (eq_attr "cpu" "allegrex")
-       (eq_attr "type" "mfc,mtc"))
+       (eq_attr "type" "mfc"))
+  "alu")
+
+;; The FPU takes one more cycle to receive a number.
+(define_insn_reservation "allegrex_mtc" 4
+  (and (eq_attr "cpu" "allegrex")
+       (eq_attr "type" "mtc"))
   "alu")
 
 (define_insn_reservation "allegrex_load" 3
   (and (eq_attr "cpu" "allegrex")
-       (eq_attr "type" "load,fpload"))
+       (eq_attr "type" "load"))
+  "alu+allegrex_mem")
+
+(define_insn_reservation "allegrex_fpload" 4
+  (and (eq_attr "cpu" "allegrex")
+       (eq_attr "type" "fpload"))
   "alu+allegrex_mem")
 
 ;; A load or a store just after a store waits.
