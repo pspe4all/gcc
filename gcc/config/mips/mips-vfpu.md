@@ -166,8 +166,9 @@
 
 ;; How long an instruction takes; allegrex.md tells what each value means.
 (define_attr "vfpu_time"
-  "no,move,cmp,arith,arith4,dot,long2,long3,long4,long9,long16,copy2,copy3,
-   copy4,div1,div2,div3,div4,to,load,load4,from,from2,store,store2,store4"
+  "no,move,cmp,arith,arith4,dot,long2,long3,long4,long9,long16,scale2,scale3,
+   scale4,copy2,copy3,copy4,div1,div2,div3,div4,random1,random2,random3,
+   random4,to,load,load4,from,from2,store,store2,store4"
   (cond [(and (eq_attr "type" "vfpu_move")
 	      (eq_attr "insn_count" "2")) (const_string "copy2")
 	 (eq_attr "type" "vfpu_move") (const_string "move")
@@ -196,7 +197,7 @@
    && (register_operand (operands[0], SFmode)
        || reg_or_0_operand (operands[1], SFmode))"
   { return mips_output_move (operands[0], operands[1]); }
-  [(set_attr "vfpu_time" "no,no,no,no,no,no,no,no,no,no,move,move,load,store,to,from,no")
+  [(set_attr "vfpu_time" "no,no,no,no,no,no,no,no,no,no,move,arith,load,store,to,from,no")
    (set_attr "move_type" "fmove,mtc,fpload,fpstore,store,mtc,mfc,move,load,store,fmove,fmove,fpload,fpstore,mtc,mfc,const")
    (set_attr "insn_count" "*,*,*,*,*,*,*,*,*,*,1,1,*,*,1,1,2")
    (set_attr "mode" "SF")])
@@ -969,7 +970,8 @@
 		    (match_operand:V16SF 1 "register_operand" "Yv,0")))]
   "TARGET_VFPU"
   "vmscl.q\t%0,%1,%2"
-  [(set_attr "type" "vfpu_tfm")])
+  [(set_attr "vfpu_time" "scale4")
+   (set_attr "type" "vfpu_tfm")])
 
 ;; Columns and rows.
 (define_expand "vfpu_mgetc_q"

@@ -924,7 +924,7 @@ mips_vfpu_name_time (const char *name)
     "vexp2", "vrexp2", "vlog2"
   };
   static const char *const moves[] = {
-    "vmov", "vabs", "vneg", "vidt", "vzero", "vone", "vcst", "vfim", "viim",
+    "vmov", "vabs", "vneg", "vidt", "vzero", "vone", "vcst",
     "vsat0", "vsat1", "vi2uc", "vi2c", "vi2us", "vi2s", "vus2i", "vs2i",
     "vuc2i", "vc2i", "vt4444", "vt5551", "vt5650"
   };
@@ -952,9 +952,15 @@ mips_vfpu_name_time (const char *name)
   if (startswith (name, "vrot_"))
     return VFPU_TIME_LONG2;
   if (startswith (name, "vtfm") || startswith (name, "vhtfm")
-      || startswith (name, "vmscl_") || startswith (name, "vqmul_"))
+      || startswith (name, "vqmul_"))
     return (size == 'p' ? VFPU_TIME_LONG2 : size == 't' ? VFPU_TIME_LONG3
 	    : VFPU_TIME_LONG4);
+  if (startswith (name, "vmscl_"))
+    return (size == 'p' ? VFPU_TIME_SCALE2 : size == 't' ? VFPU_TIME_SCALE3
+	    : VFPU_TIME_SCALE4);
+  if (startswith (name, "vrndi_") || startswith (name, "vrndf"))
+    return (size == 's' ? VFPU_TIME_RANDOM1 : size == 'p' ? VFPU_TIME_RANDOM2
+	    : size == 't' ? VFPU_TIME_RANDOM3 : VFPU_TIME_RANDOM4);
   if (startswith (name, "vcrsp_"))
     return VFPU_TIME_LONG3;
   if (startswith (name, "vmmul_"))

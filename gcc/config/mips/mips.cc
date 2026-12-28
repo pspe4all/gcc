@@ -15536,11 +15536,20 @@ static struct
 
 /* Implement TARGET_SCHED_ADJUST_COST.  We assume that anti and output
    dependencies have no cost, except on the 20Kc where output-dependence
-   is treated like input-dependence.  */
+   is treated like input-dependence, and on the Allegrex, whose FPU writes
+   a register five cycles at least after it was written before.  */
 
 static int
-mips_adjust_cost (rtx_insn *, int dep_type, rtx_insn *, int cost, unsigned int)
+mips_adjust_cost (rtx_insn *, int dep_type, rtx_insn *dep_insn, int cost,
+		  unsigned int)
 {
+  if (dep_type == REG_DEP_OUTPUT && mips_tune == PROCESSOR_ALLEGREX)
+    {
+      rtx set = single_set (dep_insn);
+      if (set && REG_P (SET_DEST (set)) && FP_REG_P (REGNO (SET_DEST (set))))
+	return MAX (5, insn_default_latency (dep_insn));
+      return 0;
+    }
   if (dep_type != 0 && (dep_type != REG_DEP_OUTPUT || !TUNE_20KC))
     return 0;
   return cost;
