@@ -21379,6 +21379,10 @@ mips_option_override (void)
       TARGET_MIPS3D = 0;
     }
 
+  /* The Allegrex has no RDHWR, and the PSP no thread pointer to read.  */
+  if (TARGET_ALLEGREX)
+    targetm.have_tls = false;
+
   if (TARGET_VFPU_SCALAR && !TARGET_VFPU)
     TARGET_VFPU = 1;
   if (TARGET_VFPU
