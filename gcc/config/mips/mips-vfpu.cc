@@ -35,6 +35,7 @@ along with GCC; see the file COPYING3.  If not see
 #include "rtl.h"
 #include "tree.h"
 #include "df.h"
+#include "insn-attr.h"
 #include "memmodel.h"
 #include "tm_p.h"
 #include "optabs.h"
@@ -910,6 +911,68 @@ char
 mips_vfpu_op_size (int op)
 {
   return vfpu_ops[op].name[strlen (vfpu_ops[op].name) - 1];
+}
+
+/* Return how long instruction NAME takes, as a value of attribute vfpu_time.
+   The last letter of NAME is the size.  */
+
+int
+mips_vfpu_name_time (const char *name)
+{
+  static const char *const functions[] = {
+    "vrcp", "vnrcp", "vrsq", "vsqrt", "vsin", "vnsin", "vcos", "vasin",
+    "vexp2", "vrexp2", "vlog2"
+  };
+  static const char *const moves[] = {
+    "vmov", "vabs", "vneg", "vidt", "vzero", "vone", "vcst", "vfim", "viim",
+    "vsat0", "vsat1", "vi2uc", "vi2c", "vi2us", "vi2s", "vus2i", "vs2i",
+    "vuc2i", "vc2i", "vt4444", "vt5551", "vt5650"
+  };
+  static const char *const sums[] = { "vdot", "vhdp", "vfad", "vavg", "vdet" };
+  size_t length = strlen (name) - 2;
+  char size = name[length + 1];
+  auto one_of = [&] (const char *const *names, size_t count)
+    {
+      for (size_t i = 0; i < count; i++)
+	if (strlen (names[i]) == length && !strncmp (names[i], name, length))
+	  return true;
+      return false;
+    };
+
+  if (one_of (functions, ARRAY_SIZE (functions)))
+    return (size == 's' ? VFPU_TIME_DOT : size == 'p' ? VFPU_TIME_LONG2
+	    : size == 't' ? VFPU_TIME_LONG3 : VFPU_TIME_LONG4);
+  if (one_of (moves, ARRAY_SIZE (moves)))
+    return VFPU_TIME_MOVE;
+  if (one_of (sums, ARRAY_SIZE (sums)))
+    return VFPU_TIME_DOT;
+  if (startswith (name, "vdiv_"))
+    return (size == 's' ? VFPU_TIME_DIV1 : size == 'p' ? VFPU_TIME_DIV2
+	    : size == 't' ? VFPU_TIME_DIV3 : VFPU_TIME_DIV4);
+  if (startswith (name, "vrot_"))
+    return VFPU_TIME_LONG2;
+  if (startswith (name, "vtfm") || startswith (name, "vhtfm")
+      || startswith (name, "vmscl_") || startswith (name, "vqmul_"))
+    return (size == 'p' ? VFPU_TIME_LONG2 : size == 't' ? VFPU_TIME_LONG3
+	    : VFPU_TIME_LONG4);
+  if (startswith (name, "vcrsp_"))
+    return VFPU_TIME_LONG3;
+  if (startswith (name, "vmmul_"))
+    return (size == 'p' || size == 's' ? VFPU_TIME_LONG4
+	    : size == 't' ? VFPU_TIME_LONG9 : VFPU_TIME_LONG16);
+  if (startswith (name, "vmmov_") || startswith (name, "vmidt_")
+      || startswith (name, "vmzero_") || startswith (name, "vmone_"))
+    return (size == 'p' ? VFPU_TIME_COPY2 : size == 't' ? VFPU_TIME_COPY3
+	    : VFPU_TIME_COPY4);
+  return VFPU_TIME_ARITH;
+}
+
+/* The same for the instruction of function OP.  */
+
+int
+mips_vfpu_op_time (int op)
+{
+  return mips_vfpu_name_time (vfpu_ops[op].name);
 }
 
 /* Return the template of the instruction of function OP, which has INPUTS

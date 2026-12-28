@@ -258,6 +258,8 @@ extern const char *mips_vfpu_output_op (int, int, int);
 extern bool mips_vfpu_op_repeated_p (int);
 extern const char *mips_vfpu_output_rows (rtx *, int, bool, rtx_insn *);
 extern int mips_vfpu_rows_count (rtx);
+extern int mips_vfpu_name_time (const char *);
+extern int mips_vfpu_op_time (int);
 extern const char *mips_vfpu_output_swizzle (int);
 extern rtx mips_vfpu_expand_builtin (unsigned int, tree);
 extern void mips_vfpu_expand_vec_cmp (rtx, enum rtx_code, rtx, rtx);
