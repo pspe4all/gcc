@@ -90,6 +90,9 @@
 ;; Those that a conditional move can handle.
 (define_mode_iterator VFCOND [V2SF V4SF V2SI V4SI])
 
+;; Quads.
+(define_mode_iterator VF4 [V4SF V4SI])
+
 ;; Those whose moves are split after reload.
 (define_mode_iterator VFSPLIT [V2SF V2SI V16SF V16SI])
 
@@ -831,6 +834,94 @@
    vcmovt.<vsz>\t%0,%1,6
    vcmovf.<vsz>\t%0,%2,6"
   [(set_attr "type" "vfpu_arith")])
+
+;; The comparison of a conditional move is in a pseudo, which can go out of the
+;; way of the masks.
+(define_expand "movccvf"
+  [(set (match_operand:CCVF 0 "nonimmediate_operand")
+	(match_operand:CCVF 1 "nonimmediate_operand"))]
+  "TARGET_VFPU"
+{
+  if (!register_operand (operands[0], CCVFmode))
+    operands[1] = force_reg (CCVFmode, operands[1]);
+})
+
+(define_insn "*movccvf_vfpu"
+  [(set (match_operand:CCVF 0 "nonimmediate_operand" "=Ym,d,d,d,m")
+	(match_operand:CCVF 1 "nonimmediate_operand" "d,Ym,d,m,d"))]
+  "TARGET_VFPU
+   && (register_operand (operands[0], CCVFmode)
+       || register_operand (operands[1], CCVFmode))"
+  "@
+   mtvc\t%1,$131
+   mfvc\t%0,$131
+   move\t%0,%1
+   lw\t%0,%1
+   sw\t%1,%0"
+  [(set_attr "move_type" "mtc,mfc,move,load,store")
+   (set_attr "vfpu_time" "to,from,no,no,no")
+   (set_attr "insn_count" "1,1,1,*,*")])
+
+;; One comparison for the whole value.  The if-conversion makes these from the
+;; branches above, and keeps the comparison if there is a cbranchcc4.
+(define_expand "cbranchcc4"
+  [(set (pc)
+	(if_then_else (match_operator 0 "equality_operator"
+		       [(match_operand 1 "register_operand")
+			(match_operand 2 "const_0_operand")])
+		      (label_ref (match_operand 3 ""))
+		      (pc)))]
+  "TARGET_VFPU")
+
+(define_insn "*vfpu_cmov<mode>"
+  [(set (match_operand:VF4 0 "register_operand" "=Yv,Yv")
+	(if_then_else:VF4
+	  (match_operator 3 "equality_operator"
+	    [(match_operand:CCVF 4 "register_operand" "Ym,Ym") (const_int 0)])
+	  (match_operand:VF4 1 "reg_or_0_operand" "Yv,0")
+	  (match_operand:VF4 2 "reg_or_0_operand" "0,Yv")))]
+  "TARGET_VFPU"
+{
+  bool on = (GET_CODE (operands[3]) == NE) == (which_alternative == 0);
+  operands[1] = operands[1 + which_alternative];
+  return on ? "vcmovt.q\t%0,%1,0" : "vcmovf.q\t%0,%1,0";
+}
+  [(set_attr "vfpu_time" "arith")
+   (set_attr "type" "vfpu_arith")])
+
+(define_expand "mov<mode>cc"
+  [(set (match_operand:VF4 0 "register_operand")
+	(if_then_else:VF4 (match_operand 1 "comparison_operator")
+			  (match_operand:VF4 2 "reg_or_0_operand")
+			  (match_operand:VF4 3 "reg_or_0_operand")))]
+  "TARGET_VFPU"
+{
+  if (!mips_vfpu_expand_cmov (operands))
+    FAIL;
+  DONE;
+})
+
+;; A number of the FPU has a branch over a copy.
+(define_insn "*vfpu_cmovsf"
+  [(set (match_operand:SF 0 "register_operand" "=Yv,Yv,?f,?f")
+	(if_then_else:SF
+	  (match_operator 3 "equality_operator"
+	    [(match_operand:CCVF 4 "register_operand" "Ym,Ym,Ym,Ym")
+	     (const_int 0)])
+	  (match_operand:SF 1 "reg_or_0_operand" "Yv,0,f,0")
+	  (match_operand:SF 2 "reg_or_0_operand" "0,Yv,0,f")))]
+  "TARGET_VFPU"
+{
+  bool on = (GET_CODE (operands[3]) == NE) == (which_alternative % 2 == 0);
+  operands[1] = operands[1 + which_alternative % 2];
+  if (which_alternative < 2)
+    return on ? "vcmovt.s\t%0,%1,0" : "vcmovf.s\t%0,%1,0";
+  return (on ? "%(bvtl\t0,1f\;mov.s\t%0,%1\n1:%)"
+	  : "%(bvfl\t0,1f\;mov.s\t%0,%1\n1:%)");
+}
+  [(set_attr "vfpu_time" "arith,arith,no,no")
+   (set_attr "type" "vfpu_arith,vfpu_arith,condmove,condmove")
+   (set_attr "insn_count" "1,1,2,2")])
 
 (define_insn "<vfpu_optab><mode>3"
   [(set (match_operand:VFMASK 0 "register_operand" "=d")

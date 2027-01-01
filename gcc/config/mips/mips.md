@@ -7781,8 +7781,16 @@
 			      (match_operand:SCALARF 2 "reg_or_0_operand")
 			      (match_operand:SCALARF 3 "reg_or_0_operand")))]
   "ISA_HAS_FP_CONDMOVE
-   || (ISA_HAS_SEL && ISA_HAS_CCF)"
+   || (ISA_HAS_SEL && ISA_HAS_CCF)
+   || (<MODE>mode == SFmode && TARGET_VFPU)"
 {
+  if (TARGET_VFPU)
+    {
+      if (!mips_vfpu_expand_cmov (operands))
+	FAIL;
+      DONE;
+    }
+
   if (ISA_HAS_SEL && !FLOAT_MODE_P (GET_MODE (XEXP (operands[1], 0))))
     FAIL;
 

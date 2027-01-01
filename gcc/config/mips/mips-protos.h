@@ -240,6 +240,7 @@ enum vfpu_op {
 extern bool mips_vfpu_type_p (const_tree);
 extern bool mips_vfpu_save_all_p (void);
 extern bool mips_vfpu_half_constant_p (rtx);
+extern bool mips_vfpu_expand_cmov (rtx *);
 extern int mips_vfpu_prefix_number (rtx);
 extern int mips_vfpu_const_insns (rtx);
 extern void mips_vfpu_print_reg (FILE *, rtx, int);

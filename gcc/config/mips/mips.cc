@@ -4325,6 +4325,22 @@ mips_set_reg_reg_cost (machine_mode mode)
     }
 }
 
+/* Implement TARGET_UNSPEC_MAY_TRAP_P.  The VFPU never traps.  */
+
+static int
+mips_unspec_may_trap_p (const_rtx x, unsigned int flags)
+{
+  if (TARGET_VFPU && GET_CODE (x) == UNSPEC
+      && (GET_MODE (x) == SFmode || VFPU_MODE_P (GET_MODE (x))))
+    {
+      for (int i = 0; i < XVECLEN (x, 0); i++)
+	if (may_trap_p_1 (XVECEXP (x, 0, i), flags))
+	  return 1;
+      return 0;
+    }
+  return default_unspec_may_trap_p (x, flags);
+}
+
 /* Implement TARGET_INSN_COSTS.  */
 
 static int
@@ -13598,7 +13614,7 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
     return TARGET_VFPU && (mode == V2BImode || mode == V4BImode
 			   || mode == CCVFmode);
   if (mode == CCVFmode)
-    return false;
+    return TARGET_VFPU && GP_REG_P (regno);
 
   if (TARGET_VFPU && VFPU_MODE_P (mode)
       && (size > 8 || !GP_REG_P (regno)))
@@ -24058,6 +24074,8 @@ mips_print_patchable_function_entry (FILE *file ATTRIBUTE_UNUSED,
 #define TARGET_RTX_COSTS mips_rtx_costs
 #undef TARGET_ADDRESS_COST
 #define TARGET_ADDRESS_COST mips_address_cost
+#undef TARGET_UNSPEC_MAY_TRAP_P
+#define TARGET_UNSPEC_MAY_TRAP_P mips_unspec_may_trap_p
 #undef  TARGET_INSN_COST
 #define TARGET_INSN_COST mips_insn_cost
 

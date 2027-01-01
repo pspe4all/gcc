@@ -684,6 +684,42 @@ mips_vfpu_emit_compare (enum rtx_code code, rtx a, rtx b, bool a_zero_p,
   return cc;
 }
 
+/* Expand the conditional move with OPERANDS: the destination, the comparison,
+   the value if it is true and the other value.  Return false if the VFPU isn't
+   to make the comparison.  */
+
+bool
+mips_vfpu_expand_cmov (rtx *operands)
+{
+  enum rtx_code code = GET_CODE (operands[1]);
+  rtx a = XEXP (operands[1], 0), b = XEXP (operands[1], 1);
+  machine_mode mode = GET_MODE (operands[0]);
+
+  if (GET_MODE (a) == CCVFmode)
+    {
+      if ((code != EQ && code != NE) || b != const0_rtx)
+	return false;
+    }
+  else
+    {
+      bool invert_p;
+      if (!TARGET_VFPU_SCALAR
+	  || (GET_MODE (a) != SFmode && GET_MODE (b) != SFmode)
+	  || !mips_vfpu_condition (code, &invert_p))
+	return false;
+      a = mips_vfpu_emit_compare (code, force_reg (SFmode, a),
+				  force_reg (SFmode, b),
+				  a == CONST0_RTX (SFmode),
+				  b == CONST0_RTX (SFmode), &invert_p);
+      code = invert_p ? EQ : NE;
+    }
+  rtx test = gen_rtx_fmt_ee (code, VOIDmode, a, const0_rtx);
+  rtx x = gen_rtx_IF_THEN_ELSE (mode, test, force_reg (mode, operands[2]),
+				force_reg (mode, operands[3]));
+  emit_insn (gen_rtx_SET (operands[0], x));
+  return true;
+}
+
 /* Initialize vector TARGET from the elements in VALS.  */
 
 void

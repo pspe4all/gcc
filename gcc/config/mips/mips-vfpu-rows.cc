@@ -1509,6 +1509,60 @@ const pass_data pass_data_mips_vfpu_rows =
   TODO_df_finish, /* todo_flags_finish */
 };
 
+/* INSN compares for conditional moves: put the result in a pseudo.  With the
+   register itself, the scheduler could move an instruction that needs it for a
+   mask between them.  Without masks, the register is better: the scheduler
+   doesn't mix the comparisons, which would have to be saved.  */
+
+static void
+free_compare (rtx_insn *insn)
+{
+  rtx set = NONDEBUG_INSN_P (insn) ? single_set (insn) : NULL_RTX;
+  if (!set || !REG_P (SET_DEST (set))
+      || REGNO (SET_DEST (set)) != VFPU_CC_REGNUM
+      || GET_MODE (SET_DEST (set)) != CCVFmode)
+    return;
+
+  rtx cc = SET_DEST (set);
+  auto_vec<rtx_insn *, 4> users;
+  basic_block bb = BLOCK_FOR_INSN (insn);
+  rtx_insn *last = NULL;
+  for (rtx_insn *next = NEXT_INSN (insn); next != NEXT_INSN (BB_END (bb));
+       next = NEXT_INSN (next))
+    {
+      if (!NONDEBUG_INSN_P (next))
+	continue;
+      if (reg_referenced_p (cc, PATTERN (next)))
+	{
+	  rtx move = single_set (next);
+	  if (!move || GET_CODE (SET_SRC (move)) != IF_THEN_ELSE
+	      || !REG_P (SET_DEST (move)))
+	    return;
+	  users.safe_push (next);
+	}
+      if (reg_set_p (cc, next))
+	{
+	  last = next;
+	  break;
+	}
+    }
+  if (users.is_empty ()
+      || (!last && REGNO_REG_SET_P (df_get_live_out (bb), VFPU_CC_REGNUM)))
+    return;
+
+  rtx reg = gen_reg_rtx (CCVFmode);
+  validate_change (insn, &SET_DEST (set), reg, true);
+  for (rtx_insn *user : users)
+    {
+      validate_replace_rtx_group (cc, reg, user);
+      if (rtx note = find_reg_note (user, REG_DEAD, cc))
+	remove_note (user, note);
+      remove_reg_equal_equiv_notes (user);
+    }
+  if (!apply_change_group ())
+    gcc_unreachable ();
+}
+
 class pass_mips_vfpu_rows : public rtl_opt_pass
 {
 public:
@@ -1522,6 +1576,20 @@ public:
   }
   unsigned int execute (function *fn) final override
   {
+    basic_block bb;
+    rtx_insn *insn;
+    bool mask_p = false;
+    for (int i = LAST_VIRTUAL_REGISTER + 1; i < max_reg_num (); i++)
+      if (regno_reg_rtx[i]
+	  && GET_MODE_CLASS (GET_MODE (regno_reg_rtx[i])) == MODE_VECTOR_BOOL)
+	mask_p = true;
+    if (mask_p)
+      {
+	df_analyze ();
+	FOR_EACH_BB_FN (bb, fn)
+	  FOR_BB_INSNS (bb, insn)
+	    free_compare (insn);
+      }
     rows_pass (fn).run ();
     return 0;
   }
