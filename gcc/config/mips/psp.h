@@ -32,6 +32,10 @@ Boston, MA 02111-1307, USA.  */
     -lpsputility -lpsprtc -lpspnet_inet -lpspnet_resolver \
     -lpspsdk -lpspmodinfo -lpspuser"
 
+/* int32_t is int, as in Sony's own headers and as portable code expects.  */
+#undef STDINT_LONG32
+#define STDINT_LONG32 0
+
 /* Override the startfile spec to include crt0.o. */
 #undef STARTFILE_SPEC
 #define STARTFILE_SPEC "crt0%O%s crti%O%s crtbegin%O%s"
