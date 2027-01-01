@@ -13600,6 +13600,12 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
   size = GET_MODE_SIZE (mode);
   mclass = GET_MODE_CLASS (mode);
 
+  /* The soft frame and argument pointers hold an address until they are
+     eliminated.  Without this, the register allocator thinks that a copy of
+     them is impossible, and keeps the copy in memory.  */
+  if (regno == FRAME_POINTER_REGNUM || regno == ARG_POINTER_REGNUM)
+    return mode == Pmode;
+
   if (VFPU_REG_P (regno))
     {
       unsigned int reg = regno - VFPU_REG_FIRST;
@@ -13840,6 +13846,14 @@ mips_can_change_mode_class (machine_mode from,
   if (MSA_SUPPORTED_MODE_P (from) && MSA_SUPPORTED_MODE_P (to))
     return true;
 
+  /* None of the problems below concerns one word on the Allegrex: its FPRs
+     have 32 bits and no format.  A float whose bits are read as an integer
+     somewhere can so stay in an FPR everywhere else.  */
+  if (TARGET_ALLEGREX
+      && ((from == SFmode && to == SImode)
+	  || (from == SImode && to == SFmode)))
+    return true;
+
   /* Otherwise, there are several problems with changing the modes of
      values in floating-point registers:
 
@@ -13944,6 +13958,10 @@ mips_canonicalize_move_class (reg_class_t rclass)
   /* All moves involving accumulator registers have the same cost.  */
   if (reg_class_subset_p (rclass, ACC_REGS))
     rclass = ACC_REGS;
+
+  /* The soft frame and argument pointers will become $sp or $fp.  */
+  if (rclass == FRAME_REGS)
+    rclass = GENERAL_REGS;
 
   /* Likewise promote subclasses of general registers to the most
      interesting containing class.  */
