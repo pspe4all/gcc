@@ -21627,6 +21627,14 @@ mips_option_override (void)
     };
   register_pass (&insert_pass_mips_machine_reorg2);
 
+  struct register_pass_info insert_pass_mips_counters =
+    { make_pass_mips_counters (g), "ivopts", 1, PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_counters);
+
+  struct register_pass_info insert_pass_mips_exit_copies =
+    { make_pass_mips_exit_copies (g), "uncprop", 1, PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_exit_copies);
+
   struct register_pass_info insert_pass_mips_fields =
     { make_pass_mips_fields (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_fields);

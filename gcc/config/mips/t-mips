@@ -29,6 +29,10 @@ mips-d.o: $(srcdir)/config/mips/mips-d.cc
 	$(COMPILE) $<
 	$(POSTCOMPILE)
 
+mips-counters.o: $(srcdir)/config/mips/mips-counters.cc
+	$(COMPILE) $<
+	$(POSTCOMPILE)
+
 mips-fields.o: $(srcdir)/config/mips/mips-fields.cc
 	$(COMPILE) $<
 	$(POSTCOMPILE)
