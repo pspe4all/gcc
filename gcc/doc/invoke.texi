@@ -29255,6 +29255,10 @@ It needs @option{-march=allegrex}, @option{-mabi=eabi} and
 @option{-mhard-float}.  A thread that runs this code must have the VFPU
 attribute.  The default is @option{-mno-vfpu}.
 
+A sum, a difference or a product of @code{float} values can also be computed
+in the VFPU when its operands come from there or its result goes there.  The
+VFPU doesn't round as the FPU does, and flushes subnormal numbers to zero.
+
 @opindex mvfpu-scalar
 @item -mvfpu-scalar
 Also let the register allocator put @code{float} values in the VFPU.  This

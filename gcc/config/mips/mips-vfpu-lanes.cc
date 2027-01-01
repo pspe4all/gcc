@@ -31,7 +31,10 @@ along with GCC; see the file COPYING3.  If not see
    3. The FPU can't change the sign of a NaN, so GCC does it with integers.
       The VFPU can, and does it for the numbers that it has or wants.
 
-   4. A comparison of a number that the VFPU has computed is made there, if the
+   4. A sum, a difference or a product between two instructions of the VFPU is
+      computed there, if that saves the way through the FPU.
+
+   5. A comparison of a number that the VFPU has computed is made there, if the
       result is the same.  The VFPU takes denormals for zeros, but it never
       computes any.
 
@@ -390,6 +393,8 @@ struct plan
   unsigned int done;
 };
 
+class places;
+
 class lanes_pass
 {
 public:
@@ -403,7 +408,7 @@ private:
   bool find_plan (rtx_insn *, plan *);
   void apply (plan &);
   void remove_useless (rtx_insn *);
-  void change_sign (rtx_insn *);
+  void change_sign (rtx_insn *, const places &);
   bool change_compare (rtx_insn *);
 
   function *m_fn;
@@ -877,36 +882,6 @@ vfpu_uses_p (rtx reg)
   return found;
 }
 
-/* INSN changes the sign of a number.  Do it with integers unless the VFPU is
-   the best place.  */
-
-void
-lanes_pass::change_sign (rtx_insn *insn)
-{
-  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
-    return;
-  rtx src = SET_SRC (PATTERN (insn)), dest = SET_DEST (PATTERN (insn));
-  if (GET_MODE (src) != SFmode
-      || (GET_CODE (src) != NEG && GET_CODE (src) != ABS))
-    return;
-  if (vfpu_value_p (XEXP (src, 0)) || vfpu_uses_p (dest))
-    return;
-
-  start_sequence ();
-  rtx x = force_reg (SImode, gen_lowpart (SImode, XEXP (src, 0)));
-  if (GET_CODE (src) == NEG)
-    x = expand_simple_binop (SImode, XOR, x,
-			     gen_int_mode (HOST_WIDE_INT_1U << 31, SImode),
-			     NULL_RTX, 1, OPTAB_DIRECT);
-  else
-    x = expand_simple_binop (SImode, AND, x, GEN_INT (0x7fffffff), NULL_RTX, 1,
-			     OPTAB_DIRECT);
-  emit_move_insn (dest, gen_lowpart (SFmode, force_reg (SImode, x)));
-  rtx_insn *seq = end_sequence ();
-  emit_insn_before_setloc (seq, insn, INSN_LOCATION (insn));
-  delete_insn (insn);
-}
-
 /* If X is always the same constant, return it.  */
 
 static rtx
@@ -980,6 +955,7 @@ not_denormal_p (rtx x, auto_vec<unsigned int, 16> &visited)
 	case UNSPEC_VFPU_QMUL: case UNSPEC_VFPU_TFM4: case UNSPEC_VFPU_HTFM4:
 	case UNSPEC_VFPU_TFM3: case UNSPEC_VFPU_HTFM3: case UNSPEC_VFPU_RCP:
 	case UNSPEC_VFPU_NRCP: case UNSPEC_VFPU_RSQ: case UNSPEC_VFPU_SQRT:
+	case UNSPEC_VFPU_ADD: case UNSPEC_VFPU_SUB: case UNSPEC_VFPU_MUL:
 	  return true;
 	default:
 	  return false;
@@ -988,6 +964,442 @@ not_denormal_p (rtx x, auto_vec<unsigned int, 16> &visited)
     default:
       return false;
     }
+}
+
+/* Where to compute the sums, the differences and the products of numbers.  The
+   FPU and the VFPU are as fast, but a number needs many cycles to go from one
+   to the other: more to leave the VFPU, which holds the processor.  */
+
+enum
+{
+  COST_TO_VFPU = 5, COST_TO_FPU = 9, COST_STORE = 4, COST_SIGN = 4,
+  /* The VFPU gives its result a little later.  */
+  COST_ARITHMETIC = 2
+};
+
+class places
+{
+public:
+  places (function *fn) : m_fn (fn) {}
+  void run ();
+  bool computed_there_p (rtx) const;
+
+private:
+  /* What a register that holds a number is.  FREE has only constants and
+     numbers from memory: any place can load it.  */
+  enum kind { UNKNOWN, IN_FPU, IN_VFPU, FREE, MOVABLE };
+
+  static bool arithmetic_p (const_rtx);
+  static bool vfpu_source_p (const_rtx);
+  kind classify (rtx);
+  kind kind_of (rtx);
+  bool vfpu_p (rtx);
+  int freq (rtx_insn *);
+  int freq_out (rtx_insn *);
+  int cost (rtx);
+  int total (vec<rtx> &);
+  void collect (rtx, vec<rtx> &);
+  void improve (vec<rtx> &);
+  rtx operand (rtx, rtx_insn *);
+
+  function *m_fn;
+  auto_vec<unsigned char> m_kind;
+  auto_vec<bool> m_vfpu;
+  auto_vec<bool> m_seen;
+  /* What sets the registers of the group.  */
+  auto_vec<rtx_insn *> m_defs;
+};
+
+bool
+places::arithmetic_p (const_rtx x)
+{
+  return ((GET_CODE (x) == PLUS || GET_CODE (x) == MINUS
+	   || GET_CODE (x) == MULT)
+	  && GET_MODE (x) == SFmode
+	  && REG_P (XEXP (x, 0)) && !HARD_REGISTER_P (XEXP (x, 0))
+	  && REG_P (XEXP (x, 1)) && !HARD_REGISTER_P (XEXP (x, 1)));
+}
+
+/* Return true if the VFPU makes X.  */
+
+bool
+places::vfpu_source_p (const_rtx x)
+{
+  return (GET_CODE (x) == UNSPEC
+	  || (SUBREG_P (x) && VFPU_MODE_P (GET_MODE (SUBREG_REG (x)))));
+}
+
+/* Return true if X is a copy, or a change of sign, of a pseudo.  */
+
+static bool
+copy_p (const_rtx x)
+{
+  if (GET_CODE (x) == NEG || GET_CODE (x) == ABS)
+    x = XEXP (x, 0);
+  return REG_P (x) && !HARD_REGISTER_P (x) && GET_MODE (x) == SFmode;
+}
+
+places::kind
+places::classify (rtx reg)
+{
+  bool movable = false, vfpu = false, fpu = false;
+  df_ref def = DF_REG_DEF_CHAIN (REGNO (reg));
+  if (!def)
+    return IN_FPU;
+  for (; def; def = DF_REF_NEXT_REG (def))
+    {
+      if (DF_REF_IS_ARTIFICIAL (def))
+	return IN_FPU;
+      rtx pat = PATTERN (DF_REF_INSN (def));
+      if (GET_CODE (pat) != SET || !rtx_equal_p (SET_DEST (pat), reg))
+	return IN_FPU;
+      rtx src = SET_SRC (pat);
+      if (arithmetic_p (src) || copy_p (src))
+	movable = true;
+      else if (vfpu_source_p (src))
+	vfpu = true;
+      else if (REG_P (src) && FP_REG_P (REGNO (src)))
+	/* An argument, or the result of a call.  */
+	fpu = true;
+      else if (!MEM_P (src) && !CONSTANT_P (src))
+	return IN_FPU;
+    }
+  if (fpu && !movable)
+    return IN_FPU;
+  return movable ? MOVABLE : vfpu ? IN_VFPU : FREE;
+}
+
+places::kind
+places::kind_of (rtx reg)
+{
+  unsigned int regno = REGNO (reg);
+  if (m_kind[regno] == UNKNOWN)
+    m_kind[regno] = classify (reg);
+  return (kind) m_kind[regno];
+}
+
+/* Return true if REG is in the VFPU, as things stand.  */
+
+bool
+places::vfpu_p (rtx reg)
+{
+  kind k = kind_of (reg);
+  return k == IN_VFPU || (k == MOVABLE && m_vfpu[REGNO (reg)]);
+}
+
+int
+places::freq (rtx_insn *insn)
+{
+  return MAX (1, BLOCK_FOR_INSN (insn)->count.to_frequency (m_fn));
+}
+
+/* The same if a number leaves the VFPU for INSN.  It could have done it as soon
+   as it was there: to wait for a path that is said to be rare gains nothing on
+   the others, but to wait for the end of a loop does.  */
+
+int
+places::freq_out (rtx_insn *insn)
+{
+  int max = freq (insn);
+  for (rtx_insn *def : m_defs)
+    if (BLOCK_FOR_INSN (def)->loop_father
+	== BLOCK_FOR_INSN (insn)->loop_father)
+      max = MAX (max, freq (def));
+  return max;
+}
+
+/* Return what it costs to have REG, and its uses, where they are.  */
+
+int
+places::cost (rtx reg)
+{
+  kind k = kind_of (reg);
+  if (k == FREE)
+    return 0;
+  bool here = vfpu_p (reg);
+  int sum = 0, cross = 0;
+
+  if (k == MOVABLE)
+    for (df_ref def = DF_REG_DEF_CHAIN (REGNO (reg)); def;
+	 def = DF_REF_NEXT_REG (def))
+      {
+	rtx_insn *insn = DF_REF_INSN (def);
+	rtx src = SET_SRC (PATTERN (insn));
+	if (vfpu_source_p (src) && !here)
+	  sum += COST_TO_FPU * freq (insn);
+	if (REG_P (src) && HARD_REGISTER_P (src) && here)
+	  sum += COST_TO_VFPU * freq (insn);
+	if ((GET_CODE (src) == NEG || GET_CODE (src) == ABS) && !here)
+	  sum += COST_SIGN * freq (insn);
+	if (arithmetic_p (src) && here)
+	  sum += COST_ARITHMETIC * freq (insn);
+      }
+
+  for (df_ref use = DF_REG_USE_CHAIN (REGNO (reg)); use;
+       use = DF_REF_NEXT_REG (use))
+    {
+      if (DF_REF_IS_ARTIFICIAL (use))
+	{
+	  cross = MAX (cross, here ? COST_TO_FPU : 0);
+	  continue;
+	}
+      rtx_insn *insn = DF_REF_INSN (use);
+      if (DEBUG_INSN_P (insn))
+	continue;
+      rtx set = single_set (insn);
+      bool there = false;
+      if (set)
+	{
+	  rtx dest = SET_DEST (set), src = SET_SRC (set);
+	  if (MEM_P (dest) && src == reg)
+	    {
+	      if (here)
+		sum += COST_STORE * freq (insn);
+	      continue;
+	    }
+	  if (COMPARISON_P (src) && GET_MODE (XEXP (src, 0)) == SFmode)
+	    {
+	      /* The VFPU may be able to compare.  */
+	      rtx other = XEXP (src, XEXP (src, 0) == reg);
+	      if (REG_P (other) && !HARD_REGISTER_P (other)
+		  && (kind_of (other) == FREE || vfpu_p (other)))
+		there = here;
+	    }
+	  else if (REG_P (dest) && !HARD_REGISTER_P (dest)
+		   && GET_MODE (dest) == SFmode
+		   && (arithmetic_p (src) || copy_p (src)))
+	    there = vfpu_p (dest);
+	  else
+	    there = (vfpu_source_p (src)
+		     || VFPU_MODE_P (GET_MODE (dest))
+		     || (SUBREG_P (dest)
+			 && VFPU_MODE_P (GET_MODE (SUBREG_REG (dest)))));
+	}
+      if (there != here)
+	cross = MAX (cross, (here ? COST_TO_FPU * freq_out (insn)
+			     : COST_TO_VFPU * freq (insn)));
+    }
+  return sum + cross;
+}
+
+/* Add to REGS the movable registers that depend on REG, or that REG depends
+   on.  The others that they use come after them, with a null between.  */
+
+void
+places::collect (rtx reg, vec<rtx> &regs)
+{
+  auto_vec<rtx, 16> fixed;
+  m_seen[REGNO (reg)] = true;
+  regs.safe_push (reg);
+  auto add = [&] (rtx x)
+    {
+      if (!REG_P (x) || HARD_REGISTER_P (x) || GET_MODE (x) != SFmode)
+	return;
+      kind k = kind_of (x);
+      if (k == MOVABLE)
+	{
+	  if (!m_seen[REGNO (x)])
+	    {
+	      m_seen[REGNO (x)] = true;
+	      regs.safe_push (x);
+	    }
+	}
+      else if (k != FREE && !fixed.contains (x))
+	fixed.safe_push (x);
+    };
+  for (unsigned int i = 0; i < regs.length (); i++)
+    {
+      unsigned int regno = REGNO (regs[i]);
+      for (df_ref def = DF_REG_DEF_CHAIN (regno); def;
+	   def = DF_REF_NEXT_REG (def))
+	{
+	  rtx src = SET_SRC (PATTERN (DF_REF_INSN (def)));
+	  if (arithmetic_p (src) || copy_p (src))
+	    for (int j = 0; j < GET_RTX_LENGTH (GET_CODE (src)); j++)
+	      {
+		add (REG_P (src) ? src : XEXP (src, j));
+		if (REG_P (src))
+		  break;
+	      }
+	}
+      for (df_ref use = DF_REG_USE_CHAIN (regno); use;
+	   use = DF_REF_NEXT_REG (use))
+	{
+	  if (DF_REF_IS_ARTIFICIAL (use) || DEBUG_INSN_P (DF_REF_INSN (use)))
+	    continue;
+	  rtx set = single_set (DF_REF_INSN (use));
+	  if (set && (arithmetic_p (SET_SRC (set)) || copy_p (SET_SRC (set))))
+	    add (SET_DEST (set));
+	}
+    }
+  regs.safe_push (NULL_RTX);
+  regs.safe_splice (fixed);
+}
+
+int
+places::total (vec<rtx> &regs)
+{
+  int sum = 0;
+  for (rtx reg : regs)
+    if (reg)
+      sum += cost (reg);
+  return sum;
+}
+
+/* Move registers of REGS one by one, as long as that helps.  */
+
+void
+places::improve (vec<rtx> &regs)
+{
+  int best = total (regs);
+  bool changed = true;
+  for (int turn = 0; changed && turn < 8; turn++)
+    {
+      changed = false;
+      for (rtx reg : regs)
+	{
+	  if (!reg)
+	    break;
+	  bool &place = m_vfpu[REGNO (reg)];
+	  place = !place;
+	  int now = total (regs);
+	  /* The FPU has the last word.  */
+	  if (now < best || (now == best && !place))
+	    {
+	      best = now;
+	      changed = true;
+	    }
+	  else
+	    place = !place;
+	}
+    }
+}
+
+/* Return true if run has found that the VFPU should compute pseudo REG.  */
+
+bool
+places::computed_there_p (rtx reg) const
+{
+  return (REG_P (reg) && !HARD_REGISTER_P (reg)
+	  && REGNO (reg) < m_vfpu.length () && m_vfpu[REGNO (reg)]);
+}
+
+/* X is an operand that INSN reads.  Return what the VFPU should read.  */
+
+rtx
+places::operand (rtx x, rtx_insn *insn)
+{
+  rtx value = constant_of (x);
+  if (!value
+      || (value != CONST0_RTX (SFmode) && !mips_vfpu_half_constant_p (value)))
+    return x;
+  rtx reg = gen_reg_rtx (SFmode);
+  emit_insn_before_setloc (gen_vfpu_constsf (reg, value), insn,
+			   INSN_LOCATION (insn));
+  return reg;
+}
+
+void
+places::run ()
+{
+  int n = max_reg_num ();
+  m_kind.safe_grow_cleared (n);
+  m_vfpu.safe_grow_cleared (n);
+  m_seen.safe_grow_cleared (n);
+
+  auto_vec<rtx_insn *> insns;
+  basic_block bb;
+  rtx_insn *insn;
+  FOR_EACH_BB_FN (bb, m_fn)
+    FOR_BB_INSNS (bb, insn)
+      if (NONDEBUG_INSN_P (insn) && GET_CODE (PATTERN (insn)) == SET
+	  && (arithmetic_p (SET_SRC (PATTERN (insn)))
+	      || (copy_p (SET_SRC (PATTERN (insn)))
+		  && !REG_P (SET_SRC (PATTERN (insn)))))
+	  && REG_P (SET_DEST (PATTERN (insn)))
+	  && !HARD_REGISTER_P (SET_DEST (PATTERN (insn))))
+	insns.safe_push (insn);
+
+  for (rtx_insn *insn : insns)
+    {
+      rtx reg = SET_DEST (PATTERN (insn));
+      if (kind_of (reg) != MOVABLE || m_seen[REGNO (reg)])
+	continue;
+      auto_vec<rtx> regs;
+      collect (reg, regs);
+      /* Each turn looks at every register: leave the largest groups alone.  */
+      if (regs.length () > 150)
+	continue;
+      m_defs.truncate (0);
+      for (rtx r : regs)
+	if (r)
+	  for (df_ref def = DF_REG_DEF_CHAIN (REGNO (r)); def;
+	       def = DF_REF_NEXT_REG (def))
+	    if (!DF_REF_IS_ARTIFICIAL (def))
+	      m_defs.safe_push (DF_REF_INSN (def));
+      improve (regs);
+      int fpu = total (regs);
+      auto_vec<bool> kept;
+      for (rtx r : regs)
+	{
+	  if (!r)
+	    break;
+	  kept.safe_push (m_vfpu[REGNO (r)]);
+	  m_vfpu[REGNO (r)] = true;
+	}
+      improve (regs);
+      if (total (regs) >= fpu)
+	for (unsigned int i = 0; i < kept.length (); i++)
+	  m_vfpu[REGNO (regs[i])] = kept[i];
+    }
+
+  for (rtx_insn *insn : insns)
+    {
+      rtx dest = SET_DEST (PATTERN (insn)), src = SET_SRC (PATTERN (insn));
+      if (!m_vfpu[REGNO (dest)] || !arithmetic_p (src))
+	continue;
+      if (dump_file)
+	fprintf (dump_file, "Insn %d: the VFPU computes.\n", INSN_UID (insn));
+      rtx a = operand (XEXP (src, 0), insn);
+      rtx b = (rtx_equal_p (XEXP (src, 0), XEXP (src, 1))
+	       ? a : operand (XEXP (src, 1), insn));
+      rtx x = (GET_CODE (src) == PLUS ? gen_vfpu_addsf (dest, a, b)
+	       : GET_CODE (src) == MINUS ? gen_vfpu_subsf (dest, a, b)
+	       : gen_vfpu_mulsf (dest, a, b));
+      emit_insn_before_setloc (x, insn, INSN_LOCATION (insn));
+      delete_insn (insn);
+    }
+}
+
+/* INSN changes the sign of a number.  Do it with integers unless the VFPU is
+   the best place.  */
+
+void
+lanes_pass::change_sign (rtx_insn *insn, const places &where)
+{
+  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+    return;
+  rtx src = SET_SRC (PATTERN (insn)), dest = SET_DEST (PATTERN (insn));
+  if (GET_MODE (src) != SFmode
+      || (GET_CODE (src) != NEG && GET_CODE (src) != ABS))
+    return;
+  if (vfpu_value_p (XEXP (src, 0)) || vfpu_uses_p (dest)
+      || where.computed_there_p (dest))
+    return;
+
+  start_sequence ();
+  rtx x = force_reg (SImode, gen_lowpart (SImode, XEXP (src, 0)));
+  if (GET_CODE (src) == NEG)
+    x = expand_simple_binop (SImode, XOR, x,
+			     gen_int_mode (HOST_WIDE_INT_1U << 31, SImode),
+			     NULL_RTX, 1, OPTAB_DIRECT);
+  else
+    x = expand_simple_binop (SImode, AND, x, GEN_INT (0x7fffffff), NULL_RTX, 1,
+			     OPTAB_DIRECT);
+  emit_move_insn (dest, gen_lowpart (SFmode, force_reg (SImode, x)));
+  rtx_insn *seq = end_sequence ();
+  emit_insn_before_setloc (seq, insn, INSN_LOCATION (insn));
+  delete_insn (insn);
 }
 
 /* Return true if the FPU computes something with X.  */
@@ -1101,9 +1513,12 @@ lanes_pass::run ()
 
   if (!TARGET_VFPU_SCALAR)
     {
+      places where (m_fn);
+      where.run ();
+      df_analyze ();
       FOR_EACH_BB_FN (bb, m_fn)
 	FOR_BB_INSNS_SAFE (bb, insn, next)
-	  change_sign (insn);
+	  change_sign (insn, where);
       df_analyze ();
       FOR_EACH_BB_FN (bb, m_fn)
 	FOR_BB_INSNS_SAFE (bb, insn, next)

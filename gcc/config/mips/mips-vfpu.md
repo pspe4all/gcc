@@ -30,6 +30,10 @@
 (define_c_enum "unspec" [
   UNSPEC_VFPU_CMP
   UNSPEC_VFPU_CMOV
+  UNSPEC_VFPU_ADD
+  UNSPEC_VFPU_SUB
+  UNSPEC_VFPU_MUL
+  UNSPEC_VFPU_CONST
   UNSPEC_VFPU_DOT
   UNSPEC_VFPU_DOT3
   UNSPEC_VFPU_HDP
@@ -419,6 +423,34 @@
   [(set_attr "vfpu_time" "no,arith")
    (set_attr "type" "<vfpu_fputype>,vfpu_arith")
    (set_attr "mode" "SF")])
+
+;; The same without -mvfpu-scalar, where mips-vfpu-lanes.cc wants them.
+(define_int_iterator VFPU_NUMBER [UNSPEC_VFPU_ADD UNSPEC_VFPU_SUB
+				  UNSPEC_VFPU_MUL])
+(define_int_attr vfpu_number [(UNSPEC_VFPU_ADD "add") (UNSPEC_VFPU_SUB "sub")
+			      (UNSPEC_VFPU_MUL "mul")])
+
+;; A constant for them: any other SFmode constant would go through the FPU.
+(define_insn "vfpu_constsf"
+  [(set (match_operand:SF 0 "register_operand" "=Yv")
+	(unspec:SF [(match_operand:SF 1 "const_double_operand" "GYq")]
+		   UNSPEC_VFPU_CONST))]
+  "TARGET_VFPU
+   && (operands[1] == CONST0_RTX (SFmode)
+       || mips_vfpu_half_constant_p (operands[1]))"
+  { return mips_vfpu_output_move (operands[0], operands[1]); }
+  [(set_attr "vfpu_time" "arith")
+   (set_attr "type" "vfpu_arith")])
+
+(define_insn "vfpu_<vfpu_number>sf"
+  [(set (match_operand:SF 0 "register_operand" "=Yv")
+	(unspec:SF [(match_operand:SF 1 "register_operand" "Yv")
+		    (match_operand:SF 2 "register_operand" "Yv")]
+		   VFPU_NUMBER))]
+  "TARGET_VFPU"
+  "v<vfpu_number>.s\t%0,%1,%2"
+  [(set_attr "vfpu_time" "arith")
+   (set_attr "type" "vfpu_arith")])
 
 (define_insn "*<vfpu_optab><mode>3_vfpu"
   [(set (match_operand:VFV 0 "register_operand" "=Yv")
