@@ -398,6 +398,20 @@ insert_cost (const field &f)
   return pos == f.shift ? 1 : 2;
 }
 
+/* Return X & MASK in a new register.  The expander puts some masks in a
+   register, though "ins" can clear the bits.  */
+
+static rtx
+emit_and (rtx x, uint32_t mask)
+{
+  rtx value = gen_int_mode (mask, SImode);
+  if (!and_operand (value, SImode))
+    value = force_reg (SImode, value);
+  rtx y = gen_reg_rtx (SImode);
+  emit_insn (gen_rtx_SET (y, gen_rtx_AND (SImode, x, value)));
+  return y;
+}
+
 /* Emit the computation that alone_cost counts.  */
 
 static rtx
@@ -417,9 +431,7 @@ emit_alone (const field &f, uint32_t free)
     }
   if (mask_p && f.shift > 0 && run_p (f.mask, &pos, &len) && pos == f.shift)
     {
-      x = expand_simple_binop (SImode, AND, x,
-			       gen_int_mode (f.mask >> pos, SImode),
-			       NULL_RTX, 1, OPTAB_DIRECT);
+      x = emit_and (x, f.mask >> pos);
       mask_p = false;
     }
   if (x && f.shift != 0)
@@ -427,8 +439,7 @@ emit_alone (const field &f, uint32_t free)
 			     GEN_INT (abs (f.shift)), NULL_RTX, 1,
 			     OPTAB_DIRECT);
   if (x && mask_p)
-    x = expand_simple_binop (SImode, AND, x, gen_int_mode (f.mask, SImode),
-			     NULL_RTX, 1, OPTAB_DIRECT);
+    x = emit_and (x, f.mask);
   return x;
 }
 
@@ -584,14 +595,25 @@ assemble_fields (rtx_insn *insn)
   rtx_insn *seq = end_sequence ();
   if (!x)
     return false;
+  /* Count what was written, without the copies, which the allocator removes.
+     If it were not better than the tree, the caller would find it again and
+     never end.  */
+  int cost = 0;
   for (rtx_insn *i = seq; i; i = NEXT_INSN (i))
-    if (recog_memoized (i) < 0)
-      return false;
+    {
+      if (recog_memoized (i) < 0)
+	return false;
+      rtx i_set = single_set (i);
+      if (!i_set || !REG_P (SET_SRC (i_set)))
+	cost += get_attr_insn_count (i);
+    }
+  if (cost >= tree.cost)
+    return false;
 
   if (dump_file)
     {
       fprintf (dump_file, "\nInsn %d: %d instructions become %d:",
-	       INSN_UID (insn), tree.cost, best_cost);
+	       INSN_UID (insn), tree.cost, cost);
       for (field &f : tree.fields)
 	fprintf (dump_file, " r%d<<%d&%#x", REGNO (f.reg), f.shift, f.mask);
       fprintf (dump_file, " %#x\n", tree.constant);
