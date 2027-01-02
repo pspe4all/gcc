@@ -45,6 +45,10 @@ mips-vfpu-rows.o: $(srcdir)/config/mips/mips-vfpu-rows.cc
 	$(COMPILE) $<
 	$(POSTCOMPILE)
 
+mips-products.o: $(srcdir)/config/mips/mips-products.cc
+	$(COMPILE) $<
+	$(POSTCOMPILE)
+
 mips-vfpu.o: $(srcdir)/config/mips/mips-vfpu.cc \
   $(srcdir)/config/mips/mips-vfpu.def
 	$(COMPILE) $<

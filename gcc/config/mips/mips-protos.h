@@ -440,6 +440,8 @@ extern void mips_register_frame_header_opt (void);
 class gimple_opt_pass;
 extern gimple_opt_pass *make_pass_mips_counters (gcc::context *);
 extern gimple_opt_pass *make_pass_mips_exit_copies (gcc::context *);
+extern gimple_opt_pass *make_pass_mips_products (gcc::context *);
+extern rtl_opt_pass *make_pass_mips_late_products (gcc::context *);
 extern rtl_opt_pass *make_pass_mips_fields (gcc::context *);
 extern rtl_opt_pass *make_pass_mips_vfpu_rows (gcc::context *);
 extern rtl_opt_pass *make_pass_mips_vfpu_lanes (gcc::context *);

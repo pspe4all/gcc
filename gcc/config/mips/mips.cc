@@ -21635,6 +21635,16 @@ mips_option_override (void)
     { make_pass_mips_exit_copies (g), "uncprop", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_exit_copies);
 
+  struct register_pass_info insert_pass_mips_products =
+    { make_pass_mips_products (g), "mips_exit_copies", 1,
+      PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_products);
+
+  struct register_pass_info insert_pass_mips_late_products =
+    { make_pass_mips_late_products (g), "late_combine", 1,
+      PASS_POS_INSERT_AFTER };
+  register_pass (&insert_pass_mips_late_products);
+
   struct register_pass_info insert_pass_mips_fields =
     { make_pass_mips_fields (g), "late_combine", 1, PASS_POS_INSERT_AFTER };
   register_pass (&insert_pass_mips_fields);
