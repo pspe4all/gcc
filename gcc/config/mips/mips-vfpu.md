@@ -30,6 +30,8 @@
 (define_c_enum "unspec" [
   UNSPEC_VFPU_CMP
   UNSPEC_VFPU_CMOV
+  UNSPEC_VFPU_NEG
+  UNSPEC_VFPU_ABS
   UNSPEC_VFPU_ADD
   UNSPEC_VFPU_SUB
   UNSPEC_VFPU_MUL
@@ -151,6 +153,11 @@
 			      (and "and") (ior "ior") (xor "xor")])
 (define_code_attr vfpu_fputype [(plus "fadd") (minus "fadd") (mult "fmul")])
 (define_code_attr vfpu_comm [(plus "%") (minus "") (mult "%")])
+
+;; Changes of sign that mips-vfpu-lanes.cc puts in the VFPU.
+(define_int_iterator VFPU_SIGN [UNSPEC_VFPU_NEG UNSPEC_VFPU_ABS])
+(define_int_attr vfpu_sign_name [(UNSPEC_VFPU_NEG "neg")
+				 (UNSPEC_VFPU_ABS "abs")])
 
 ;; Functions of one operand, lane by lane.
 (define_int_iterator VFPU_FN
@@ -499,14 +506,13 @@
   "VFPU_ARITH_MODE_P (<MODE>mode)
    || (GET_MODE_SIZE (<MODE>mode) == 16
        ? <CODE> == NEG
-       : mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)
+       : MIPS_SIGN_INSNS_P (<MODE>mode)
 	 || (<MODE>mode == SFmode && TARGET_VFPU))"
 {
   /* mips-vfpu-lanes.cc chooses between the VFPU and integers.  */
   if (<MODE>mode == SFmode
       && !VFPU_ARITH_MODE_P (SFmode)
-      && mips_abs != MIPS_IEEE_754_2008
-      && HONOR_NANS (SFmode)
+      && !MIPS_SIGN_INSNS_P (SFmode)
       && !(optimize && currently_expanding_to_rtl))
     FAIL;
 })
@@ -514,16 +520,21 @@
 (define_insn "*<vfpu_optab>sf2_vfpu"
   [(set (match_operand:SF 0 "register_operand" "=Yv")
 	(vfpu_sign:SF (match_operand:SF 1 "register_operand" "Yv")))]
-  "TARGET_VFPU
-   && !(mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (SFmode))"
+  "TARGET_VFPU && !MIPS_SIGN_INSNS_P (SFmode)"
   "<vfpu_insn>.s\t%0,%1"
   [(set_attr "type" "vfpu_move")])
 
-(define_insn "*<vfpu_optab>sf2_vfpu_nonans"
+(define_insn "vfpu_<vfpu_sign_name>sf"
+  [(set (match_operand:SF 0 "register_operand" "=Yv")
+	(unspec:SF [(match_operand:SF 1 "register_operand" "Yv")] VFPU_SIGN))]
+  "TARGET_VFPU"
+  "v<vfpu_sign_name>.s\t%0,%1"
+  [(set_attr "type" "vfpu_move")])
+
+(define_insn "*<vfpu_optab>sf2_vfpu_fpu"
   [(set (match_operand:SF 0 "register_operand" "=f,Yv")
 	(vfpu_sign:SF (match_operand:SF 1 "register_operand" "f,Yv")))]
-  "TARGET_VFPU_SCALAR
-   && (mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (SFmode))"
+  "TARGET_VFPU && MIPS_SIGN_INSNS_P (SFmode)"
   "@
    <vfpu_fpu>.s\t%0,%1
    <vfpu_insn>.s\t%0,%1"

@@ -3171,11 +3171,29 @@
 (define_insn "*abs<mode>2"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(abs:ANYF (match_operand:ANYF 1 "register_operand" "f")))]
-  "mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)"
+  "MIPS_SIGN_INSNS_P (<MODE>mode)"
   "abs.<fmt>\t%0,%1"
   [(set_attr "type" "fabs")
    (set_attr "mode" "<UNITMODE>")])
 
+;; optabs.cc would make this one of ABS.fmt and NEG.fmt, which do not change
+;; the sign of a NaN.
+
+(define_expand "copysignsf3"
+  [(match_operand:SF 0 "register_operand")
+   (match_operand:SF 1 "register_operand")
+   (match_operand:SF 2 "register_operand")]
+  "TARGET_ALLEGREX && TARGET_HARD_FLOAT && !TARGET_MIPS16"
+{
+  rtx result = copy_to_mode_reg (SImode, gen_lowpart (SImode, operands[1]));
+  rtx sign = expand_simple_binop (SImode, LSHIFTRT,
+				  gen_lowpart (SImode, operands[2]),
+				  GEN_INT (31), NULL_RTX, 1, OPTAB_DIRECT);
+  emit_insn (gen_insvsi (result, const1_rtx, GEN_INT (31), sign));
+  emit_move_insn (operands[0], gen_lowpart (SFmode, result));
+  DONE;
+})
+
 ;;
 ;;  ...................
 ;;
@@ -3280,7 +3298,7 @@
 (define_insn "*neg<mode>2"
   [(set (match_operand:ANYF 0 "register_operand" "=f")
 	(neg:ANYF (match_operand:ANYF 1 "register_operand" "f")))]
-  "mips_abs == MIPS_IEEE_754_2008 || !HONOR_NANS (<MODE>mode)"
+  "MIPS_SIGN_INSNS_P (<MODE>mode)"
   "neg.<fmt>\t%0,%1"
   [(set_attr "type" "fneg")
    (set_attr "mode" "<UNITMODE>")])

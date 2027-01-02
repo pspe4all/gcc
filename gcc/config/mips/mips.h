@@ -2074,6 +2074,14 @@ FP_ASM_SPEC "\
 #define VFPU_MODE_P(MODE) \
   ((MODE) == V2SFmode || (MODE) == V4SFmode || (MODE) == V16SFmode \
    || (MODE) == V2SImode || (MODE) == V4SImode || (MODE) == V16SImode)
+/* Test if ABS.fmt and NEG.fmt may be used for numbers of mode MODE.  Those of
+   the Allegrex change nothing but the sign of a number, as measured on a PSP,
+   and leave quiet NaNs as they are, with their sign.  -mabs=legacy asks for
+   the sign of NaNs to change too.  */
+#define MIPS_SIGN_INSNS_P(MODE) \
+  (mips_abs == MIPS_IEEE_754_2008 \
+   || (mips_abs == MIPS_IEEE_754_DEFAULT && TARGET_ALLEGREX) \
+   || !HONOR_NANS (MODE))
 /* Test if the VFPU does the arithmetic of floating-point mode MODE.  */
 #define VFPU_ARITH_MODE_P(MODE) \
   (TARGET_VFPU \

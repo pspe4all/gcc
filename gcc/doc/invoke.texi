@@ -29160,6 +29160,11 @@ operating correctly in all cases, including in particular where the
 input operand is a NaN.  These instructions are therefore always used
 for the respective operations.
 
+The instructions of the Allegrex do not trap on a quiet NaN and change only
+the sign of other numbers, so they are used for it by default, without the
+@option{-mabs=2008} option.  They leave the sign of a NaN as it is;
+@option{-mabs=legacy} gives the longer sequence, which changes it.
+
 @opindex mnan=2008
 @opindex mnan=legacy
 @item -mnan=2008

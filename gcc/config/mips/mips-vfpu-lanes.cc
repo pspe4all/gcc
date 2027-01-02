@@ -957,6 +957,8 @@ not_denormal_p (rtx x, auto_vec<unsigned int, 16> &visited)
 	case UNSPEC_VFPU_NRCP: case UNSPEC_VFPU_RSQ: case UNSPEC_VFPU_SQRT:
 	case UNSPEC_VFPU_ADD: case UNSPEC_VFPU_SUB: case UNSPEC_VFPU_MUL:
 	  return true;
+	case UNSPEC_VFPU_NEG: case UNSPEC_VFPU_ABS:
+	  return not_denormal_p (XVECEXP (x, 0, 0), visited);
 	default:
 	  return false;
 	}
@@ -1129,7 +1131,9 @@ places::cost (rtx reg)
 	  sum += COST_TO_FPU * freq (insn);
 	if (REG_P (src) && HARD_REGISTER_P (src) && here)
 	  sum += COST_TO_VFPU * freq (insn);
-	if ((GET_CODE (src) == NEG || GET_CODE (src) == ABS) && !here)
+	if ((GET_CODE (src) == NEG || GET_CODE (src) == ABS)
+	    && !here
+	    && !MIPS_SIGN_INSNS_P (SFmode))
 	  sum += COST_SIGN * freq (insn);
 	if (arithmetic_p (src) && here)
 	  sum += COST_ARITHMETIC * freq (insn);
@@ -1371,13 +1375,15 @@ places::run ()
     }
 }
 
-/* INSN changes the sign of a number.  Do it with integers unless the VFPU is
-   the best place.  */
+/* INSN changes the sign of a number.  Do it in the VFPU if this is the best
+   place, otherwise in the FPU, or with integers if its instructions are not
+   allowed.  */
 
 void
 lanes_pass::change_sign (rtx_insn *insn, const places &where)
 {
-  if (!NONDEBUG_INSN_P (insn) || GET_CODE (PATTERN (insn)) != SET)
+  if (!NONDEBUG_INSN_P (insn)
+      || GET_CODE (PATTERN (insn)) != SET)
     return;
   rtx src = SET_SRC (PATTERN (insn)), dest = SET_DEST (PATTERN (insn));
   if (GET_MODE (src) != SFmode
@@ -1385,6 +1391,18 @@ lanes_pass::change_sign (rtx_insn *insn, const places &where)
     return;
   if (vfpu_value_p (XEXP (src, 0)) || vfpu_uses_p (dest)
       || where.computed_there_p (dest))
+    {
+      /* This leaves no choice to the register allocator, which does not know
+	 what it costs to go from one unit to the other.  */
+      if (MIPS_SIGN_INSNS_P (SFmode))
+	validate_change (insn, &SET_SRC (PATTERN (insn)),
+			 gen_rtx_UNSPEC (SFmode, gen_rtvec (1, XEXP (src, 0)),
+					 GET_CODE (src) == NEG
+					 ? UNSPEC_VFPU_NEG : UNSPEC_VFPU_ABS),
+			 false);
+      return;
+    }
+  if (MIPS_SIGN_INSNS_P (SFmode))
     return;
 
   start_sequence ();
@@ -1511,14 +1529,18 @@ lanes_pass::run ()
     run_fast_dce ();
   df_analyze ();
 
-  if (!TARGET_VFPU_SCALAR)
+  if (!TARGET_VFPU_SCALAR || MIPS_SIGN_INSNS_P (SFmode))
     {
       places where (m_fn);
-      where.run ();
+      if (!TARGET_VFPU_SCALAR)
+	where.run ();
       df_analyze ();
       FOR_EACH_BB_FN (bb, m_fn)
 	FOR_BB_INSNS_SAFE (bb, insn, next)
 	  change_sign (insn, where);
+    }
+  if (!TARGET_VFPU_SCALAR)
+    {
       df_analyze ();
       FOR_EACH_BB_FN (bb, m_fn)
 	FOR_BB_INSNS_SAFE (bb, insn, next)
